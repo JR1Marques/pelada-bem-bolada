@@ -1,4 +1,4 @@
-export const APP_VERSION = "18";
+export const APP_VERSION = "19";
 
 const rawBuildId: unknown = import.meta.env.VITE_BUILD_ID;
 
