@@ -9,6 +9,7 @@ import {
   limiteDe,
   resumoFinanceiro,
 } from "../lib/pelada";
+import { AdminConfirmar } from "./AdminConfirmar";
 import { ListaOficial } from "./ListaOficial";
 import { PeladaListas } from "./PeladaListas";
 import { TimesSorteados } from "./TimesSorteados";
@@ -40,6 +41,7 @@ export const PeladaDetailsModal = ({
   const live = usePeladaLive(peladaId, isOpen);
   const [aviso, setAviso] = useState<Aviso | null>(null);
   const [confirmandoExclusao, setConfirmandoExclusao] = useState<"pelada" | "serie" | null>(null);
+  const [registroAberto, setRegistroAberto] = useState(false);
 
   useEffect(() => {
     if (!aviso) return;
@@ -51,6 +53,7 @@ export const PeladaDetailsModal = ({
     if (!isOpen) {
       setAviso(null);
       setConfirmandoExclusao(null);
+      setRegistroAberto(false);
     }
   }, [isOpen]);
 
@@ -249,6 +252,38 @@ export const PeladaDetailsModal = ({
                   )}
 
                   {live.sorteio && <TimesSorteados sorteio={live.sorteio} />}
+
+                  {ehAdmin && pelada && (
+                    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                      <button
+                        type="button"
+                        onClick={() => setRegistroAberto((valor) => !valor)}
+                        className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
+                      >
+                        <span aria-hidden="true">👥</span>
+                        <span className="flex-1 text-sm font-bold text-slate-700">
+                          Registrar presença pelos membros
+                        </span>
+                        <motion.span
+                          animate={{ rotate: registroAberto ? 180 : 0 }}
+                          className="text-slate-400"
+                          aria-hidden="true"
+                        >
+                          ▾
+                        </motion.span>
+                      </button>
+                      {registroAberto && (
+                        <div className="border-t border-slate-200">
+                          <AdminConfirmar
+                            peladaId={pelada.id}
+                            grupoId={pelada.grupo_id}
+                            bloqueado={live.decidida}
+                            onChanged={() => void live.recarregar()}
+                          />
+                        </div>
+                      )}
+                    </section>
+                  )}
 
                   <section className="space-y-2">
                     {edicaoLiberada && meuStatus !== "presenca" && (
