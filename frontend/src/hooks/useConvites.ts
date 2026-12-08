@@ -239,13 +239,13 @@ export function useConvites(ativo: boolean) {
     setSalvando(pedido.usuario_id);
     const { error } = await supabase
       .from("membros_grupo")
-      .delete()
+      .update({ status: "recusado" })
       .eq("grupo_id", grupoId)
       .eq("usuario_id", pedido.usuario_id);
     setSalvando(null);
     if (error) return { ok: false, mensagem: "Não foi possível recusar." };
     await carregar();
-    return { ok: true, mensagem: "Pedido recusado." };
+    return { ok: true, mensagem: "Pedido recusado. Ele fica na aba Membros." };
   }
 
   return {

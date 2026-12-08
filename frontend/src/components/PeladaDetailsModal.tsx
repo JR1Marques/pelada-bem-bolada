@@ -41,7 +41,7 @@ export const PeladaDetailsModal = ({
   const live = usePeladaLive(peladaId, isOpen);
   const [aviso, setAviso] = useState<Aviso | null>(null);
   const [confirmandoExclusao, setConfirmandoExclusao] = useState<"pelada" | "serie" | null>(null);
-  const [registroAberto, setRegistroAberto] = useState(false);
+  const [registroAberto, setRegistroAberto] = useState(true);
 
   useEffect(() => {
     if (!aviso) return;
@@ -53,7 +53,7 @@ export const PeladaDetailsModal = ({
     if (!isOpen) {
       setAviso(null);
       setConfirmandoExclusao(null);
-      setRegistroAberto(false);
+      setRegistroAberto(true);
     }
   }, [isOpen]);
 
@@ -254,26 +254,26 @@ export const PeladaDetailsModal = ({
                   {live.sorteio && <TimesSorteados sorteio={live.sorteio} />}
 
                   {ehAdmin && pelada && (
-                    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                    <section className="overflow-hidden rounded-2xl border-2 border-blue-200 bg-blue-50">
                       <button
                         type="button"
                         onClick={() => setRegistroAberto((valor) => !valor)}
                         className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
                       >
                         <span aria-hidden="true">👥</span>
-                        <span className="flex-1 text-sm font-bold text-slate-700">
-                          Registrar presença pelos membros
+                        <span className="flex-1 text-sm font-black text-blue-900">
+                          Admin · confirmar presença dos membros
                         </span>
                         <motion.span
                           animate={{ rotate: registroAberto ? 180 : 0 }}
-                          className="text-slate-400"
+                          className="text-blue-500"
                           aria-hidden="true"
                         >
                           ▾
                         </motion.span>
                       </button>
                       {registroAberto && (
-                        <div className="border-t border-slate-200">
+                        <div className="border-t border-blue-200 bg-white">
                           <AdminConfirmar
                             peladaId={pelada.id}
                             grupoId={pelada.grupo_id}

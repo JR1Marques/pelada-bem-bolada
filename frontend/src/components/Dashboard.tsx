@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { dentroDoDiaDaPartida, inicioDoDia, passouDoLimite } from "../lib/pelada";
 import { restaurarSnapshot } from "../lib/sorteio";
 import { supabase } from "../lib/supabase";
+import { AdminMembros } from "./AdminMembros";
 import { AdminTab } from "./AdminTab";
 import { AvisosTab } from "./AvisosTab";
 import { CardsTab } from "./CardsTab";
@@ -35,7 +36,7 @@ interface PeladaResumo {
   jogadores_peladas: JogadorResumo[] | null;
 }
 
-type Aba = "peladas" | "cards" | "avisos" | "convites" | "admin" | "pagamento";
+type Aba = "peladas" | "cards" | "membros" | "convites" | "avisos" | "admin" | "pagamento";
 
 const COLUNAS =
   "id, titulo, local, data_hora, vagas_goleiros, vagas_linha, grupo_recurrencia_id, recorrencia, lista_travada, times_sorteados, times_sorteados_em, jogadores_peladas(usuario_id, confirmou, status_confirmacao)";
@@ -143,13 +144,14 @@ export const Dashboard = () => {
   const abas: { chave: Aba; rotulo: string; visivel: boolean }[] = [
     { chave: "peladas", rotulo: "Peladas", visivel: true },
     { chave: "cards", rotulo: "Cards", visivel: true },
+    { chave: "membros", rotulo: "Membros", visivel: ehAdmin },
     { chave: "convites", rotulo: "Convites", visivel: ehAdmin },
     { chave: "avisos", rotulo: "Avisos", visivel: ehAdmin },
     { chave: "admin", rotulo: "Admin", visivel: ehAdmin },
     { chave: "pagamento", rotulo: "Pagar", visivel: !ehAdmin },
   ];
 
-  const largo = aba === "avisos" || aba === "convites";
+  const largo = aba === "avisos" || aba === "convites" || aba === "membros";
 
   return (
     <motion.main
@@ -274,6 +276,7 @@ export const Dashboard = () => {
       )}
 
       {aba === "cards" && <CardsTab />}
+      {aba === "membros" && <AdminMembros ativo={aba === "membros"} />}
       {aba === "convites" && <ConvitesTab ativo={aba === "convites"} />}
       {aba === "avisos" && <AvisosTab ativo={aba === "avisos"} />}
       {aba === "admin" && <AdminTab />}

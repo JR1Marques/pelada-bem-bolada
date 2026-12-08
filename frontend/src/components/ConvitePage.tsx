@@ -58,6 +58,23 @@ const MOTIVO: Record<string, { titulo: string; detalhe: string }> = {
   },
 };
 
+function erroCadastro(mensagem: string): string {
+  const msg = mensagem.toLowerCase();
+  if (/already registered|user already|been registered/.test(msg))
+    return "Este e-mail já tem conta. Entre no app com ele ou peça ajuda ao administrador.";
+  if (/password.*(short|weak|least|character)|weak password/.test(msg))
+    return "A senha é fraca. Use pelo menos 6 caracteres, misturando letras e números.";
+  if (/rate limit|too many|for security|over email send rate|try again/.test(msg))
+    return "Muitos cadastros em pouco tempo. Aguarde alguns minutos e tente de novo.";
+  if (/signup.*not allowed|signups not allowed|disabled|not enabled/.test(msg))
+    return "O cadastro está bloqueado no momento. Avise o administrador.";
+  if (/invalid email|email.*(invalid|not valid)|unable to validate email/.test(msg))
+    return "E-mail inválido. Confira se digitou corretamente, sem espaços.";
+  if (/email not confirmed/.test(msg))
+    return "Confirme seu e-mail antes de entrar. Veja sua caixa de entrada e o spam.";
+  return `Não foi possível criar a conta: ${mensagem}`;
+}
+
 function Passo({ numero, texto }: { numero: string; texto: string }) {
   return (
     <li className="flex items-start gap-2.5">
@@ -154,8 +171,15 @@ export const ConvitePage = ({ token }: ConvitePageProps) => {
     evento.preventDefault();
     setErro("");
 
-    if (apelido.trim().length < 2) {
+    const apelidoLimpo = apelido.trim();
+    const emailLimpo = email.trim().toLowerCase();
+
+    if (apelidoLimpo.length < 2) {
       setErro("Escolha um apelido com pelo menos 2 letras.");
+      return;
+    }
+    if (!/^\S+@\S+\.\S+$/.test(emailLimpo)) {
+      setErro("Digite um e-mail válido, sem espaços.");
       return;
     }
     if (senha.length < 6) {
@@ -165,18 +189,14 @@ export const ConvitePage = ({ token }: ConvitePageProps) => {
 
     setEnviando(true);
     const { data, error } = await supabase.auth.signUp({
-      email: email.trim().toLowerCase(),
+      email: emailLimpo,
       password: senha,
-      options: { data: { nickname: apelido.trim(), position: posicao } },
+      options: { data: { nickname: apelidoLimpo, position: posicao } },
     });
 
     if (error) {
       setEnviando(false);
-      setErro(
-        /already|registered|exists/i.test(error.message)
-          ? "Este e-mail já tem conta. Entre no app com ele ou peça ao admin para liberar seu acesso."
-          : "Não foi possível criar a conta. Confira o e-mail e a senha.",
-      );
+      setErro(erroCadastro(error.message));
       return;
     }
 
@@ -195,7 +215,7 @@ export const ConvitePage = ({ token }: ConvitePageProps) => {
     const { error: erroPedido } = await supabase.rpc("solicitar_entrada", {
       p_token: token,
       p_usuario_id: usuario.id,
-      p_apelido: apelido.trim(),
+      p_apelido: apelidoLimpo,
       p_posicao: posicao,
       p_categoria: categoria,
     });
@@ -204,7 +224,9 @@ export const ConvitePage = ({ token }: ConvitePageProps) => {
     setEnviando(false);
 
     if (erroPedido) {
-      setErro("Conta criada, mas o pedido falhou. Avise o administrador e tente de novo.");
+      setErro(
+        `Conta criada, mas o pedido falhou (${erroPedido.message}). Avise o administrador e tente de novo.`,
+      );
       return;
     }
     setEtapa("enviado");
@@ -320,8 +342,8 @@ export const ConvitePage = ({ token }: ConvitePageProps) => {
                   <strong>{email.trim().toLowerCase()}</strong> e a senha que você criou.
                 </p>
                 <p className="mt-2 text-[11px] text-emerald-200/70">
-                  Se o app pedir confirmação por e-mail, abra sua caixa de entrada e clique no link
-                  antes de entrar.
+                  Se chegou um e-mail de confirmação, abra e clique no link antes de entrar. Confira
+                  também a caixa de spam.
                 </p>
               </div>
 
