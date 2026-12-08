@@ -2,19 +2,16 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { usePeladaLive } from "../hooks/usePeladaLive";
 import {
-  classeCategoria,
   contagem,
   formatarData,
   formatarHora,
   type JogadorRegistro,
   limiteDe,
   resumoFinanceiro,
-  siglaCategoria,
-  sortearTimes,
-  type Time,
 } from "../lib/pelada";
 import { ListaOficial } from "./ListaOficial";
 import { PeladaListas } from "./PeladaListas";
+import { TimesSorteados } from "./TimesSorteados";
 
 interface PeladaDetailsModalProps {
   peladaId: string | null;
@@ -42,8 +39,6 @@ export const PeladaDetailsModal = ({
 }: PeladaDetailsModalProps) => {
   const live = usePeladaLive(peladaId, isOpen);
   const [aviso, setAviso] = useState<Aviso | null>(null);
-  const [times, setTimes] = useState<Time[]>([]);
-  const [sorteando, setSorteando] = useState(false);
   const [confirmandoExclusao, setConfirmandoExclusao] = useState<"pelada" | "serie" | null>(null);
 
   useEffect(() => {
@@ -54,7 +49,6 @@ export const PeladaDetailsModal = ({
 
   useEffect(() => {
     if (!isOpen) {
-      setTimes([]);
       setAviso(null);
       setConfirmandoExclusao(null);
     }
@@ -75,16 +69,6 @@ export const PeladaDetailsModal = ({
     if (resultado.ok) onChanged?.();
   }
 
-  function dividir() {
-    if (!pelada) return;
-    setSorteando(true);
-    const presentes = live.listas.titulares;
-    window.setTimeout(() => {
-      setTimes(sortearTimes(presentes, pelada.quantidade_times));
-      setSorteando(false);
-    }, 700);
-  }
-
   async function excluir() {
     const resultado =
       confirmandoExclusao === "serie" ? await live.excluirSerie() : await live.excluirPelada();
@@ -98,7 +82,8 @@ export const PeladaDetailsModal = ({
 
   const restante = pelada ? limiteDe(pelada.data_hora).getTime() - live.agora : 0;
   const meuStatus = live.meuRegistro?.status_confirmacao ?? null;
-  const podeResponder = !live.congelada && Boolean(live.eu);
+  const edicaoLiberada = !live.congelada && !live.travada && Boolean(live.eu);
+  const ehAdmin = Boolean(live.eu?.ehAdmin);
 
   return (
     <AnimatePresence>
@@ -108,7 +93,7 @@ export const PeladaDetailsModal = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-sm sm:items-center sm:p-4"
         >
           <style>{`
             .pelada-scroll{scrollbar-width:thin;scrollbar-color:#0ea5e9 #e2e8f0}
@@ -149,21 +134,31 @@ export const PeladaDetailsModal = ({
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span
                   className={`rounded-full px-2 py-1 text-[11px] font-bold ${
-                    live.congelada
+                    live.congelada || live.travada
                       ? "bg-amber-400 text-amber-950"
                       : "bg-emerald-400 text-emerald-950"
                   }`}
                 >
                   {live.congelada
-                    ? "🔒 confirmações encerradas"
-                    : `⏰ até ${pelada ? formatarHora(limiteDe(pelada.data_hora).toISOString()) : "--:--"} · ${contagem(restante)}`}
+                    ? "🔒 prazo encerrado"
+                    : live.travada
+                      ? "🔒 lista completa"
+                      : `⏰ até ${pelada ? formatarHora(limiteDe(pelada.data_hora).toISOString()) : "--:--"} · ${contagem(restante)}`}
                 </span>
+
+                {live.sorteio && (
+                  <span className="rounded-full bg-white/15 px-2 py-1 text-[11px] font-bold">
+                    🎲 times definidos
+                  </span>
+                )}
+
                 <span className="flex items-center gap-1 rounded-full bg-white/15 px-2 py-1 text-[11px] font-semibold">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${live.tempoReal ? "animate-pulse bg-emerald-300" : "bg-amber-300"}`}
                   />
                   {live.tempoReal ? "tempo real" : "sincronizando"}
                 </span>
+
                 <button
                   type="button"
                   onClick={() => void live.recarregar()}
@@ -252,8 +247,10 @@ export const PeladaDetailsModal = ({
                     )
                   )}
 
+                  {live.sorteio && <TimesSorteados sorteio={live.sorteio} />}
+
                   <section className="space-y-2">
-                    {podeResponder && meuStatus !== "presenca" && (
+                    {edicaoLiberada && meuStatus !== "presenca" && (
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.98 }}
@@ -265,7 +262,7 @@ export const PeladaDetailsModal = ({
                       </motion.button>
                     )}
 
-                    {podeResponder && meuStatus === "presenca" && (
+                    {edicaoLiberada && meuStatus === "presenca" && (
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.98 }}
@@ -277,7 +274,7 @@ export const PeladaDetailsModal = ({
                       </motion.button>
                     )}
 
-                    {podeResponder && live.eu?.ehMensalista && meuStatus !== "ausencia" && (
+                    {edicaoLiberada && live.eu?.ehMensalista && meuStatus !== "ausencia" && (
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.98 }}
@@ -289,9 +286,16 @@ export const PeladaDetailsModal = ({
                       </motion.button>
                     )}
 
-                    {meuStatus === "ausencia" && !live.congelada && (
+                    {meuStatus === "ausencia" && edicaoLiberada && (
                       <p className="text-center text-xs italic text-slate-500">
                         Você registrou ausência nesta partida.
+                      </p>
+                    )}
+
+                    {live.travada && !live.congelada && (
+                      <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
+                        Lista de linha completa ({live.linhaConfirmada}/{pelada?.vagas_linha ?? 0}).
+                        Edição bloqueada e times sorteados automaticamente.
                       </p>
                     )}
 
@@ -302,15 +306,15 @@ export const PeladaDetailsModal = ({
                       </p>
                     )}
 
-                    {!live.congelada && (
+                    {ehAdmin && !live.congelada && (
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.98 }}
-                        disabled={sorteando || live.listas.titulares.length < 2}
-                        onClick={dividir}
-                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-800 py-3 text-sm font-extrabold text-white shadow-md transition-colors hover:bg-blue-700 disabled:opacity-50"
+                        disabled={live.salvandoSorteio}
+                        onClick={() => void executar(live.sortearNovamente)}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-800 py-3 text-sm font-extrabold text-white shadow-md transition-colors hover:bg-blue-700 disabled:opacity-60"
                       >
-                        {sorteando ? (
+                        {live.salvandoSorteio ? (
                           <motion.span
                             animate={{ rotate: 360 }}
                             transition={{
@@ -320,68 +324,27 @@ export const PeladaDetailsModal = ({
                             }}
                             className="h-4 w-4 rounded-full border-2 border-white border-t-transparent"
                           />
+                        ) : live.sorteio ? (
+                          "🎲 Sortear novamente"
                         ) : (
-                          `Dividir em ${pelada?.quantidade_times ?? 2} times`
+                          `🎲 Sortear ${pelada?.quantidade_times ?? 2} times agora`
                         )}
                       </motion.button>
                     )}
+
+                    {ehAdmin && live.travada && !live.congelada && (
+                      <button
+                        type="button"
+                        disabled={live.salvandoSorteio}
+                        onClick={() => void executar(live.reabrirLista)}
+                        className="w-full rounded-xl border border-slate-300 bg-white py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60"
+                      >
+                        🔓 Reabrir lista e apagar sorteio
+                      </button>
+                    )}
                   </section>
 
-                  <AnimatePresence>
-                    {times.length > 0 && (
-                      <motion.section
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={{ opacity: 0, height: 0 }}
-                        className="grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-2"
-                      >
-                        {times.map((time) => (
-                          <div
-                            key={time.rotulo}
-                            className="rounded-xl border border-slate-200 bg-slate-50 p-3"
-                          >
-                            <h4 className="mb-2 text-sm font-black text-blue-800">{time.rotulo}</h4>
-                            {time.goleiros.map((jogador) => (
-                              <div
-                                key={`g-${time.rotulo}-${jogador.id}`}
-                                className="mb-1 flex items-center gap-2 rounded-lg bg-sky-100 px-2 py-1"
-                              >
-                                <span className="text-xs">🧤</span>
-                                <span className="flex-1 truncate text-sm font-semibold capitalize text-sky-900">
-                                  {jogador.nome}
-                                </span>
-                                <span
-                                  className={`rounded-full px-1.5 text-[10px] font-black ${classeCategoria(jogador.categoria)}`}
-                                >
-                                  {siglaCategoria(jogador.categoria)}
-                                </span>
-                              </div>
-                            ))}
-                            {time.linha.map((jogador) => (
-                              <div
-                                key={`l-${time.rotulo}-${jogador.id}`}
-                                className="mb-1 flex items-center gap-2 rounded-lg bg-white px-2 py-1"
-                              >
-                                <span className="flex-1 truncate text-sm capitalize text-slate-700">
-                                  {jogador.nome}
-                                </span>
-                                <span
-                                  className={`rounded-full px-1.5 text-[10px] font-black ${classeCategoria(jogador.categoria)}`}
-                                >
-                                  {siglaCategoria(jogador.categoria)}
-                                </span>
-                              </div>
-                            ))}
-                            <p className="mt-1 text-[10px] text-slate-500">
-                              {time.goleiros.length + time.linha.length} jogadores
-                            </p>
-                          </div>
-                        ))}
-                      </motion.section>
-                    )}
-                  </AnimatePresence>
-
-                  {live.eu?.ehAdmin && (
+                  {ehAdmin && (
                     <section className="space-y-2 border-t border-slate-200 pt-4">
                       {confirmandoExclusao ? (
                         <div className="rounded-xl border border-rose-300 bg-rose-50 p-3">
@@ -430,7 +393,7 @@ export const PeladaDetailsModal = ({
                     </section>
                   )}
 
-                  {live.eu?.ehAdmin && financeiro.presentes.length > 0 && (
+                  {ehAdmin && financeiro.presentes.length > 0 && (
                     <section className="space-y-1.5 border-t border-slate-200 pt-4">
                       <h3 className="text-[11px] font-black uppercase tracking-widest text-slate-500">
                         Pagamentos

@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
 import { useCallback, useEffect, useState } from "react";
-import { passouDoLimite } from "../lib/pelada";
+import { dentroDoDiaDaPartida, inicioDoDia, passouDoLimite } from "../lib/pelada";
+import { restaurarSnapshot } from "../lib/sorteio";
 import { supabase } from "../lib/supabase";
 import { AdminTab } from "./AdminTab";
 import { CardsTab } from "./CardsTab";
@@ -9,6 +10,7 @@ import { GameCard } from "./GameCard";
 import { PaymentTab } from "./PaymentTab";
 import { PeladaDetailsModal } from "./PeladaDetailsModal";
 import { ProfileModal } from "./ProfileModal";
+import { TimesSorteados } from "./TimesSorteados";
 
 interface JogadorResumo {
   usuario_id: string;
@@ -25,13 +27,16 @@ interface PeladaResumo {
   vagas_linha: number | null;
   grupo_recurrencia_id: string | null;
   recorrencia: string | null;
+  lista_travada: boolean | null;
+  times_sorteados: unknown;
+  times_sorteados_em: string | null;
   jogadores_peladas: JogadorResumo[] | null;
 }
 
 type Aba = "peladas" | "cards" | "admin" | "pagamento";
 
 const COLUNAS =
-  "id, titulo, local, data_hora, vagas_goleiros, vagas_linha, grupo_recurrencia_id, recorrencia, jogadores_peladas(usuario_id, confirmou, status_confirmacao)";
+  "id, titulo, local, data_hora, vagas_goleiros, vagas_linha, grupo_recurrencia_id, recorrencia, lista_travada, times_sorteados, times_sorteados_em, jogadores_peladas(usuario_id, confirmou, status_confirmacao)";
 
 function rotuloRecorrencia(valor: string | null): string | undefined {
   if (valor === "semanal") return "Semanal";
@@ -49,6 +54,7 @@ export const Dashboard = () => {
   const [criarAberto, setCriarAberto] = useState(false);
   const [perfilAberto, setPerfilAberto] = useState(false);
   const [selecionada, setSelecionada] = useState<string | null>(null);
+  const [agora, setAgora] = useState(() => Date.now());
 
   const carregar = useCallback(async () => {
     const { data: authData } = await supabase.auth.getUser();
@@ -71,10 +77,12 @@ export const Dashboard = () => {
       setEhAdmin(papel === "admin" || papel === "co-admin");
     }
 
+    const corte = inicioDoDia(new Date().toISOString()).toISOString();
+
     const { data } = await supabase
       .from("peladas")
       .select(COLUNAS)
-      .gte("data_hora", new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString())
+      .gte("data_hora", corte)
       .order("data_hora", { ascending: true });
 
     const vistas = new Set<string>();
@@ -114,6 +122,8 @@ export const Dashboard = () => {
       if (document.visibilityState === "visible") void carregar();
     }, 20_000);
 
+    const relogio = window.setInterval(() => setAgora(Date.now()), 30_000);
+
     const aoVoltar = () => {
       if (document.visibilityState === "visible") void carregar();
     };
@@ -122,6 +132,7 @@ export const Dashboard = () => {
     return () => {
       window.clearTimeout(debounce);
       window.clearInterval(polling);
+      window.clearInterval(relogio);
       document.removeEventListener("visibilitychange", aoVoltar);
       void supabase.removeChannel(canal);
     };
@@ -184,7 +195,7 @@ export const Dashboard = () => {
       </nav>
 
       {aba === "peladas" && (
-        <section className="space-y-4">
+        <section className="space-y-5">
           {carregando ? (
             <>
               <GameCard
@@ -218,24 +229,39 @@ export const Dashboard = () => {
                     (!jogador.status_confirmacao && jogador.confirmou),
                 ).length ?? 0;
 
+              const sorteio = restaurarSnapshot(pelada.times_sorteados);
+              const mostrarTimes =
+                Boolean(sorteio) && dentroDoDiaDaPartida(pelada.data_hora, agora);
+
               return (
-                <GameCard
-                  key={pelada.id}
-                  titulo={pelada.titulo}
-                  dataHora={pelada.data_hora}
-                  local={pelada.local}
-                  confirmados={confirmados}
-                  vagasTotal={(pelada.vagas_goleiros ?? 2) + (pelada.vagas_linha ?? 15)}
-                  recorrencia={rotuloRecorrencia(pelada.recorrencia)}
-                  onClick={() => setSelecionada(pelada.id)}
-                />
+                <div key={pelada.id} className="space-y-2.5">
+                  <GameCard
+                    titulo={pelada.titulo}
+                    dataHora={pelada.data_hora}
+                    local={pelada.local}
+                    confirmados={confirmados}
+                    vagasTotal={(pelada.vagas_goleiros ?? 2) + (pelada.vagas_linha ?? 15)}
+                    recorrencia={rotuloRecorrencia(pelada.recorrencia)}
+                    travada={Boolean(pelada.lista_travada)}
+                    sorteado={Boolean(sorteio)}
+                    onClick={() => setSelecionada(pelada.id)}
+                  />
+
+                  {mostrarTimes && sorteio && (
+                    <TimesSorteados
+                      sorteio={sorteio}
+                      titulo={`Times de ${pelada.titulo}`}
+                      compacto
+                    />
+                  )}
+                </div>
               );
             })
           )}
 
-          {peladas.some((pelada) => passouDoLimite(pelada.data_hora, Date.now())) && (
+          {peladas.some((pelada) => passouDoLimite(pelada.data_hora, agora)) && (
             <p className="text-center text-[11px] text-slate-400">
-              Partidas com prazo encerrado continuam visíveis por 6h para consulta da lista oficial.
+              Os times sorteados ficam nesta tela até o fim do dia da partida.
             </p>
           )}
         </section>

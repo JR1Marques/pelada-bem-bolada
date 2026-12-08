@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Categoria,
   type ConfiguracoesGrupo,
@@ -13,6 +13,14 @@ import {
   type StatusConfirmacao,
   snapshotParaRegistros,
 } from "../lib/pelada";
+import {
+  construirHistorico,
+  type MapaEstrelas,
+  type MapaHistorico,
+  restaurarSnapshot,
+  type SorteioSnapshot,
+  sortearTimes,
+} from "../lib/sorteio";
 import { supabase } from "../lib/supabase";
 
 interface JogadorRow {
@@ -43,6 +51,15 @@ interface GrupoRow {
   configuracoes: ConfiguracoesGrupo | null;
 }
 
+interface AvaliacaoRow {
+  avaliado_id: string;
+  estrelas: number | null;
+}
+
+interface HistoricoRow {
+  times_sorteados: unknown;
+}
+
 export interface UsuarioAtual {
   id: string;
   nome: string;
@@ -59,7 +76,16 @@ export interface ResultadoAcao {
 }
 
 const COLUNAS_PELADA =
-  "id, titulo, local, data_hora, vagas_goleiros, vagas_linha, quantidade_times, valor_por_jogador, grupo_id, grupo_recurrencia_id, recorrencia, lista_oficial, lista_congelada_em";
+  "id, titulo, local, data_hora, vagas_goleiros, vagas_linha, quantidade_times, valor_por_jogador, grupo_id, grupo_recurrencia_id, recorrencia, lista_oficial, lista_congelada_em, lista_travada, times_sorteados, times_sorteados_em";
+
+const LISTAS_VAZIAS: Listas = {
+  goleiros: [],
+  esperaGoleiros: [],
+  linha: [],
+  esperaLinha: [],
+  ausentes: [],
+  titulares: [],
+};
 
 function categoriaDe(valor: string | null): Categoria {
   if (valor === "mensalista" || valor === "premium") return valor;
@@ -78,9 +104,12 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
   const [membros, setMembros] = useState<MembroGrupo[]>([]);
   const [posicoes, setPosicoes] = useState<Record<string, string>>({});
   const [configuracoes, setConfiguracoes] = useState<ConfiguracoesGrupo | null>(null);
+  const [estrelas, setEstrelas] = useState<MapaEstrelas>({});
+  const [historico, setHistorico] = useState<MapaHistorico>({});
   const [eu, setEu] = useState<UsuarioAtual | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
+  const [salvandoSorteio, setSalvandoSorteio] = useState(false);
   const [erro, setErro] = useState("");
   const [agora, setAgora] = useState(() => Date.now());
   const [tempoReal, setTempoReal] = useState(false);
@@ -88,6 +117,8 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
 
   const congelandoRef = useRef(false);
   const congelouFalhouRef = useRef(false);
+  const sorteandoRef = useRef(false);
+  const sorteioFalhouRef = useRef(false);
 
   const recarregar = useCallback(async () => {
     if (!peladaId) return;
@@ -117,25 +148,39 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
       grupoId = identificado?.id ?? null;
     }
 
-    const [jogadoresResp, membrosResp, grupoResp] = await Promise.all([
-      supabase
-        .from("jogadores_peladas")
-        .select(
-          "id, pelada_id, usuario_id, nome, posicao, confirmou, pagou, status_confirmacao, confirmou_em",
-        )
-        .eq("pelada_id", peladaId)
-        .order("confirmou_em", { ascending: true }),
-      grupoId
-        ? supabase
-            .from("membros_grupo")
-            .select("usuario_id, categoria, papel")
-            .eq("grupo_id", grupoId)
-            .eq("status", "aprovado")
-        : Promise.resolve({ data: [] as MembroRow[] }),
-      grupoId
-        ? supabase.from("grupos").select("id, configuracoes").eq("id", grupoId).single()
-        : Promise.resolve({ data: null }),
-    ]);
+    const [jogadoresResp, membrosResp, grupoResp, avaliacoesResp, historicoResp] =
+      await Promise.all([
+        supabase
+          .from("jogadores_peladas")
+          .select(
+            "id, pelada_id, usuario_id, nome, posicao, confirmou, pagou, status_confirmacao, confirmou_em",
+          )
+          .eq("pelada_id", peladaId)
+          .order("confirmou_em", { ascending: true }),
+        grupoId
+          ? supabase
+              .from("membros_grupo")
+              .select("usuario_id, categoria, papel")
+              .eq("grupo_id", grupoId)
+              .eq("status", "aprovado")
+          : Promise.resolve({ data: [] as MembroRow[] }),
+        grupoId
+          ? supabase.from("grupos").select("id, configuracoes").eq("id", grupoId).single()
+          : Promise.resolve({ data: null }),
+        grupoId
+          ? supabase.from("avaliacoes").select("avaliado_id, estrelas").eq("grupo_id", grupoId)
+          : Promise.resolve({ data: [] as AvaliacaoRow[] }),
+        grupoId
+          ? supabase
+              .from("peladas")
+              .select("times_sorteados")
+              .eq("grupo_id", grupoId)
+              .neq("id", peladaId)
+              .not("times_sorteados", "is", null)
+              .order("data_hora", { ascending: false })
+              .limit(8)
+          : Promise.resolve({ data: [] as HistoricoRow[] }),
+      ]);
 
     const membroRows = (membrosResp.data ?? []) as MembroRow[];
     const listaMembros: MembroGrupo[] = membroRows.map((row) => ({
@@ -160,6 +205,28 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
       }
     }
     setPosicoes(mapaPosicoes);
+
+    const somas: Record<string, { soma: number; quantidade: number }> = {};
+    for (const avaliacao of (avaliacoesResp.data ?? []) as AvaliacaoRow[]) {
+      const nota = avaliacao.estrelas ?? 0;
+      if (nota <= 0) continue;
+      const atual = somas[avaliacao.avaliado_id] ?? { soma: 0, quantidade: 0 };
+      atual.soma += nota;
+      atual.quantidade += 1;
+      somas[avaliacao.avaliado_id] = atual;
+    }
+    const mapaEstrelas: MapaEstrelas = {};
+    for (const [usuarioId, dados] of Object.entries(somas)) {
+      mapaEstrelas[usuarioId] = dados.soma / dados.quantidade;
+    }
+    setEstrelas(mapaEstrelas);
+
+    const snapshots: SorteioSnapshot[] = [];
+    for (const row of (historicoResp.data ?? []) as HistoricoRow[]) {
+      const snapshot = restaurarSnapshot(row.times_sorteados);
+      if (snapshot) snapshots.push(snapshot);
+    }
+    setHistorico(construirHistorico(snapshots));
 
     const rows = (jogadoresResp.data ?? []) as JogadorRow[];
     const registros: JogadorRegistro[] = rows.map((row) => {
@@ -202,6 +269,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     if (!aberto || !peladaId) return;
     setCarregando(true);
     congelouFalhouRef.current = false;
+    sorteioFalhouRef.current = false;
     void recarregar();
   }, [aberto, peladaId, recarregar]);
 
@@ -267,6 +335,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
   }, [aberto, peladaId, recarregar]);
 
   const congelada = pelada ? passouDoLimite(pelada.data_hora, agora) : false;
+  const travada = Boolean(pelada?.lista_travada);
 
   useEffect(() => {
     if (!aberto || !pelada || !congelada) return;
@@ -290,37 +359,94 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     void congelar();
   }, [aberto, pelada, congelada, recarregar]);
 
-  const baseListas: Listas = pelada
-    ? montarListas(
-        jogadores,
-        membros,
-        posicoes,
-        pelada.vagas_goleiros,
-        pelada.vagas_linha,
-        congelada,
-      )
-    : {
-        goleiros: [],
-        esperaGoleiros: [],
-        linha: [],
-        esperaLinha: [],
-        ausentes: [],
-        titulares: [],
-      };
+  const snapshotOficial = useMemo<ListaOficialSnapshot | null>(
+    () => pelada?.lista_oficial ?? null,
+    [pelada],
+  );
 
-  const snapshot: ListaOficialSnapshot | null = pelada?.lista_oficial ?? null;
+  const listas = useMemo<Listas>(() => {
+    if (!pelada) return LISTAS_VAZIAS;
+    return montarListas(
+      jogadores,
+      membros,
+      posicoes,
+      pelada.vagas_goleiros,
+      pelada.vagas_linha,
+      congelada,
+    );
+  }, [pelada, jogadores, membros, posicoes, congelada]);
 
-  const listasOficiais: Listas | null =
-    congelada && pelada
-      ? montarListas(
-          snapshot ? snapshotParaRegistros(snapshot) : jogadores,
-          membros,
-          posicoes,
-          snapshot?.vagas_goleiros ?? pelada.vagas_goleiros,
-          snapshot?.vagas_linha ?? pelada.vagas_linha,
-          true,
-        )
-      : null;
+  const listasOficiais = useMemo<Listas | null>(() => {
+    if (!pelada || !congelada) return null;
+    return montarListas(
+      snapshotOficial ? snapshotParaRegistros(snapshotOficial) : jogadores,
+      membros,
+      posicoes,
+      snapshotOficial?.vagas_goleiros ?? pelada.vagas_goleiros,
+      snapshotOficial?.vagas_linha ?? pelada.vagas_linha,
+      true,
+    );
+  }, [pelada, congelada, snapshotOficial, jogadores, membros, posicoes]);
+
+  const sorteio = useMemo<SorteioSnapshot | null>(
+    () => (pelada ? restaurarSnapshot(pelada.times_sorteados) : null),
+    [pelada],
+  );
+
+  const titularesAtuais = useMemo<JogadorRegistro[]>(
+    () => listasOficiais?.titulares ?? listas.titulares,
+    [listasOficiais, listas],
+  );
+
+  const linhaConfirmada = useMemo(
+    () => titularesAtuais.filter((jogador) => jogador.posicao !== "Goleiro").length,
+    [titularesAtuais],
+  );
+
+  const linhaCheia = pelada ? linhaConfirmada >= pelada.vagas_linha : false;
+
+  useEffect(() => {
+    if (!aberto || !pelada || carregando) return;
+    if (sorteio || sorteandoRef.current || sorteioFalhouRef.current) return;
+    if (!congelada && !linhaCheia) return;
+
+    const linha = titularesAtuais.filter((jogador) => jogador.posicao !== "Goleiro");
+    if (linha.length < 2) return;
+
+    sorteandoRef.current = true;
+    const alvo = pelada.id;
+    const travarAgora = linhaCheia && !congelada;
+
+    const registrar = async () => {
+      try {
+        const novo = sortearTimes(titularesAtuais, pelada.quantidade_times, estrelas, historico);
+        const { error } = await supabase.rpc("registrar_sorteio", {
+          p_pelada_id: alvo,
+          p_times: novo,
+          p_travar: travarAgora,
+        });
+        if (error) sorteioFalhouRef.current = true;
+        await recarregar();
+      } catch {
+        sorteioFalhouRef.current = true;
+      } finally {
+        sorteandoRef.current = false;
+      }
+    };
+
+    void registrar();
+  }, [
+    aberto,
+    pelada,
+    carregando,
+    sorteio,
+    congelada,
+    linhaCheia,
+    titularesAtuais,
+    estrelas,
+    historico,
+    recarregar,
+  ]);
 
   function formatarLimite(dataHora: string): string {
     return limiteDe(dataHora).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
@@ -334,6 +460,14 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
         ok: false,
         tipo: "aviso",
         mensagem: `Horário limite (${formatarLimite(pelada.data_hora)}) excedido. A lista oficial já está fechada.`,
+      };
+    }
+    if (pelada.lista_travada) {
+      void recarregar();
+      return {
+        ok: false,
+        tipo: "aviso",
+        mensagem: "Lista de linha completa: edição bloqueada e times já sorteados.",
       };
     }
     return null;
@@ -456,7 +590,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     setSalvando(false);
     return {
       ok: true,
-      mensagem: "Ausência registrada. Vaga liberada para os avulsos.",
+      mensagem: "Ausência registrada. O primeiro avulso da espera assumiu a vaga.",
       tipo: "sucesso",
     };
   }
@@ -510,6 +644,72 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     };
   }
 
+  async function sortearNovamente(): Promise<ResultadoAcao> {
+    if (!pelada) return { ok: false, mensagem: "Pelada não carregada.", tipo: "erro" };
+    if (!eu?.ehAdmin)
+      return { ok: false, mensagem: "Apenas administradores podem sortear.", tipo: "erro" };
+    if (congelada)
+      return {
+        ok: false,
+        mensagem: "Prazo encerrado: a lista oficial já está fechada.",
+        tipo: "aviso",
+      };
+
+    const linha = titularesAtuais.filter((jogador) => jogador.posicao !== "Goleiro");
+    if (linha.length < 2)
+      return {
+        ok: false,
+        mensagem: "São necessários ao menos 2 jogadores de linha confirmados.",
+        tipo: "erro",
+      };
+
+    setSalvandoSorteio(true);
+    try {
+      const novo = sortearTimes(titularesAtuais, pelada.quantidade_times, estrelas, historico);
+      const { error } = await supabase.rpc("registrar_sorteio", {
+        p_pelada_id: pelada.id,
+        p_times: novo,
+        p_travar: true,
+      });
+
+      if (error) {
+        return { ok: false, mensagem: "Não foi possível registrar o sorteio.", tipo: "erro" };
+      }
+
+      await recarregar();
+      return {
+        ok: true,
+        mensagem: "Times sorteados e lista travada. Escalação publicada! 🎲",
+        tipo: "sucesso",
+      };
+    } finally {
+      setSalvandoSorteio(false);
+    }
+  }
+
+  async function reabrirLista(): Promise<ResultadoAcao> {
+    if (!pelada) return { ok: false, mensagem: "Pelada não carregada.", tipo: "erro" };
+    if (!eu?.ehAdmin)
+      return { ok: false, mensagem: "Apenas administradores podem reabrir.", tipo: "erro" };
+
+    setSalvandoSorteio(true);
+    try {
+      const { error } = await supabase.rpc("reabrir_lista", { p_pelada_id: pelada.id });
+      if (error) {
+        return {
+          ok: false,
+          mensagem: "Não foi possível reabrir. O prazo pode ter encerrado.",
+          tipo: "erro",
+        };
+      }
+      sorteioFalhouRef.current = false;
+      await recarregar();
+      return { ok: true, mensagem: "Lista reaberta e sorteio apagado.", tipo: "sucesso" };
+    } finally {
+      setSalvandoSorteio(false);
+    }
+  }
+
   async function excluirPelada(): Promise<ResultadoAcao> {
     if (!pelada) return { ok: false, mensagem: "Pelada não carregada.", tipo: "erro" };
     const { error } = await supabase.from("peladas").delete().eq("id", pelada.id);
@@ -536,14 +736,19 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
   return {
     pelada,
     jogadores,
-    listas: baseListas,
+    listas,
     listasOficiais,
-    snapshot,
+    snapshot: snapshotOficial,
+    sorteio,
+    travada,
+    linhaCheia,
+    linhaConfirmada,
     configuracoes,
     eu,
     meuRegistro,
     carregando,
     salvando,
+    salvandoSorteio,
     erro,
     agora,
     congelada,
@@ -554,6 +759,8 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     confirmarAusencia,
     cancelarPresenca,
     alternarPagamento,
+    sortearNovamente,
+    reabrirLista,
     excluirPelada,
     excluirSerie,
   };

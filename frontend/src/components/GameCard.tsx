@@ -8,6 +8,8 @@ interface GameCardProps {
   confirmados: number;
   vagasTotal: number;
   recorrencia?: string;
+  travada?: boolean;
+  sorteado?: boolean;
   carregando?: boolean;
   onClick?: () => void;
 }
@@ -19,6 +21,8 @@ export const GameCard = ({
   confirmados,
   vagasTotal,
   recorrencia,
+  travada,
+  sorteado,
   carregando,
   onClick,
 }: GameCardProps) => {
@@ -35,6 +39,7 @@ export const GameCard = ({
   const encerrada = passouDoLimite(dataHora, Date.now());
   const restante = limiteDe(dataHora).getTime() - Date.now();
   const lotada = confirmados >= vagasTotal;
+  const fechada = encerrada || Boolean(travada);
 
   return (
     <motion.button
@@ -47,16 +52,31 @@ export const GameCard = ({
       className="relative w-full overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition-colors hover:border-blue-700"
     >
       <span
-        className={`absolute inset-y-0 left-0 w-1 ${encerrada ? "bg-amber-400" : lotada ? "bg-rose-500" : "bg-emerald-500"}`}
+        className={`absolute inset-y-0 left-0 w-1 ${
+          sorteado
+            ? "bg-emerald-500"
+            : fechada
+              ? "bg-amber-400"
+              : lotada
+                ? "bg-rose-500"
+                : "bg-sky-500"
+        }`}
       />
 
-      {recorrencia && (
-        <span className="absolute right-3 top-3 rounded-full bg-blue-800 px-2 py-0.5 text-[10px] font-bold text-white">
-          🔄 {recorrencia}
-        </span>
-      )}
+      <div className="absolute right-3 top-3 flex flex-col items-end gap-1">
+        {recorrencia && (
+          <span className="rounded-full bg-blue-800 px-2 py-0.5 text-[10px] font-bold text-white">
+            🔄 {recorrencia}
+          </span>
+        )}
+        {sorteado && (
+          <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
+            🎲 times
+          </span>
+        )}
+      </div>
 
-      <h3 className="mb-1 pr-20 text-lg font-extrabold capitalize text-slate-800">{titulo}</h3>
+      <h3 className="mb-1 pr-24 text-lg font-extrabold capitalize text-slate-800">{titulo}</h3>
       <p className="mb-2 text-xs text-slate-500">{local}</p>
 
       <div className="mb-2 flex items-center gap-2 text-sm text-slate-600">
@@ -66,13 +86,15 @@ export const GameCard = ({
 
       <div
         className={`mb-2 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-bold ${
-          encerrada ? "bg-amber-50 text-amber-700" : "bg-sky-50 text-sky-700"
+          fechada ? "bg-amber-50 text-amber-700" : "bg-sky-50 text-sky-700"
         }`}
       >
         <span aria-hidden="true">⏰</span>
         {encerrada
-          ? `Confirmações encerradas às ${formatarHora(limiteDe(dataHora).toISOString())}`
-          : `Confirmar até ${formatarHora(limiteDe(dataHora).toISOString())} · ${contagem(restante)}`}
+          ? `Prazo encerrado às ${formatarHora(limiteDe(dataHora).toISOString())}`
+          : travada
+            ? "Lista completa · edição travada"
+            : `Confirmar até ${formatarHora(limiteDe(dataHora).toISOString())} · ${contagem(restante)}`}
       </div>
 
       <div className="flex items-center gap-2 text-sm text-slate-600">

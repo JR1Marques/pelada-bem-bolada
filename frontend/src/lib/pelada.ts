@@ -56,6 +56,9 @@ export interface PeladaMeta {
   recorrencia: string;
   lista_oficial: ListaOficialSnapshot | null;
   lista_congelada_em: string | null;
+  lista_travada: boolean | null;
+  times_sorteados: unknown;
+  times_sorteados_em: string | null;
 }
 
 export type Slot =
@@ -72,12 +75,6 @@ export interface Listas {
   titulares: JogadorRegistro[];
 }
 
-export interface Time {
-  rotulo: string;
-  goleiros: JogadorRegistro[];
-  linha: JogadorRegistro[];
-}
-
 export const MINUTOS_LIMITE = 60;
 
 export function limiteDe(dataHora: string): Date {
@@ -88,6 +85,22 @@ export function limiteDe(dataHora: string): Date {
 
 export function passouDoLimite(dataHora: string, agora: number): boolean {
   return agora >= limiteDe(dataHora).getTime();
+}
+
+export function inicioDoDia(dataHora: string): Date {
+  const data = new Date(dataHora);
+  data.setHours(0, 0, 0, 0);
+  return data;
+}
+
+export function fimDoDia(dataHora: string): Date {
+  const data = new Date(dataHora);
+  data.setHours(23, 59, 59, 999);
+  return data;
+}
+
+export function dentroDoDiaDaPartida(dataHora: string, agora: number): boolean {
+  return agora <= fimDoDia(dataHora).getTime();
 }
 
 export function siglaCategoria(categoria: Categoria): string {
@@ -156,8 +169,7 @@ function montarSlots(
     slots.push({ tipo: "vazia", ordem: cursor });
   }
 
-  const usados = titulares.length;
-  return { slots, espera: ordenados.slice(usados), titulares };
+  return { slots, espera: ordenados.slice(titulares.length), titulares };
 }
 
 export function montarListas(
@@ -215,39 +227,6 @@ export function snapshotParaRegistros(snapshot: ListaOficialSnapshot): JogadorRe
     confirmou_em: jogador.confirmou_em,
     pagou: false,
   }));
-}
-
-function embaralhar<T>(itens: T[]): T[] {
-  const copia = [...itens];
-  for (let indice = copia.length - 1; indice > 0; indice -= 1) {
-    const sorteado = Math.floor(Math.random() * (indice + 1));
-    const atual = copia[indice];
-    copia[indice] = copia[sorteado];
-    copia[sorteado] = atual;
-  }
-  return copia;
-}
-
-export function sortearTimes(presentes: JogadorRegistro[], quantidadeTimes: number): Time[] {
-  const total = Math.max(2, quantidadeTimes);
-  const times: Time[] = [];
-
-  for (let indice = 0; indice < total; indice += 1) {
-    times.push({ rotulo: `Time ${String.fromCharCode(65 + indice)}`, goleiros: [], linha: [] });
-  }
-
-  const goleiros = embaralhar(presentes.filter((jogador) => jogador.posicao === "Goleiro"));
-  const linha = embaralhar(presentes.filter((jogador) => jogador.posicao !== "Goleiro"));
-
-  goleiros.forEach((goleiro, indice) => {
-    times[indice % total].goleiros.push(goleiro);
-  });
-
-  linha.forEach((jogador, indice) => {
-    times[indice % total].linha.push(jogador);
-  });
-
-  return times;
 }
 
 export function valorDoJogador(
