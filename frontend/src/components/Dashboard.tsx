@@ -4,6 +4,7 @@ import { dentroDoDiaDaPartida, inicioDoDia, passouDoLimite } from "../lib/pelada
 import { restaurarSnapshot } from "../lib/sorteio";
 import { supabase } from "../lib/supabase";
 import { AdminTab } from "./AdminTab";
+import { AvisosTab } from "./AvisosTab";
 import { CardsTab } from "./CardsTab";
 import { CreatePeladaModal } from "./CreatePeladaModal";
 import { GameCard } from "./GameCard";
@@ -33,7 +34,7 @@ interface PeladaResumo {
   jogadores_peladas: JogadorResumo[] | null;
 }
 
-type Aba = "peladas" | "cards" | "admin" | "pagamento";
+type Aba = "peladas" | "cards" | "avisos" | "admin" | "pagamento";
 
 const COLUNAS =
   "id, titulo, local, data_hora, vagas_goleiros, vagas_linha, grupo_recurrencia_id, recorrencia, lista_travada, times_sorteados, times_sorteados_em, jogadores_peladas(usuario_id, confirmou, status_confirmacao)";
@@ -141,15 +142,18 @@ export const Dashboard = () => {
   const abas: { chave: Aba; rotulo: string; visivel: boolean }[] = [
     { chave: "peladas", rotulo: "Peladas", visivel: true },
     { chave: "cards", rotulo: "Cards", visivel: true },
+    { chave: "avisos", rotulo: "Avisos", visivel: ehAdmin },
     { chave: "admin", rotulo: "Admin", visivel: ehAdmin },
-    { chave: "pagamento", rotulo: "Pagamento", visivel: !ehAdmin },
+    { chave: "pagamento", rotulo: "Pagar", visivel: !ehAdmin },
   ];
+
+  const largo = aba === "avisos";
 
   return (
     <motion.main
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      className="mx-auto min-h-screen max-w-md px-5 pb-24 pt-6"
+      className={`mx-auto min-h-screen px-5 pb-24 pt-6 ${largo ? "max-w-6xl" : "max-w-md"}`}
     >
       <header className="mb-6 flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
@@ -177,7 +181,7 @@ export const Dashboard = () => {
         </div>
       </header>
 
-      <nav className="mb-6 flex gap-1 rounded-xl bg-slate-100 p-1">
+      <nav className="mb-6 flex gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1">
         {abas
           .filter((item) => item.visivel)
           .map((item) => (
@@ -185,7 +189,7 @@ export const Dashboard = () => {
               key={item.chave}
               type="button"
               onClick={() => setAba(item.chave)}
-              className={`flex-1 rounded-lg py-2 text-sm font-bold transition-all ${
+              className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-bold transition-all ${
                 aba === item.chave ? "bg-white text-blue-900 shadow-sm" : "text-slate-500"
               }`}
             >
@@ -268,6 +272,7 @@ export const Dashboard = () => {
       )}
 
       {aba === "cards" && <CardsTab />}
+      {aba === "avisos" && <AvisosTab ativo={aba === "avisos"} />}
       {aba === "admin" && <AdminTab />}
       {aba === "pagamento" && <PaymentTab />}
 
