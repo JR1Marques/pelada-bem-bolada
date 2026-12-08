@@ -1,0 +1,549 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type Categoria,
+  type ConfiguracoesGrupo,
+  type JogadorRegistro,
+  type ListaOficialSnapshot,
+  type Listas,
+  limiteDe,
+  type MembroGrupo,
+  montarListas,
+  type PeladaMeta,
+  passouDoLimite,
+  type StatusConfirmacao,
+  snapshotParaRegistros,
+} from "../lib/pelada";
+import { supabase } from "../lib/supabase";
+
+interface JogadorRow {
+  id: string;
+  pelada_id: string;
+  usuario_id: string;
+  nome: string;
+  posicao: string | null;
+  confirmou: boolean | null;
+  pagou: boolean | null;
+  status_confirmacao: string | null;
+  confirmou_em: string | null;
+}
+
+interface MembroRow {
+  usuario_id: string;
+  categoria: string | null;
+  papel: string | null;
+}
+
+interface PerfilRow {
+  usuario_id: string;
+  posicao: string | null;
+}
+
+interface GrupoRow {
+  id: string;
+  configuracoes: ConfiguracoesGrupo | null;
+}
+
+export interface UsuarioAtual {
+  id: string;
+  nome: string;
+  posicao: string;
+  categoria: Categoria;
+  ehAdmin: boolean;
+  ehMensalista: boolean;
+}
+
+export interface ResultadoAcao {
+  ok: boolean;
+  mensagem: string;
+  tipo: "sucesso" | "erro" | "aviso";
+}
+
+const COLUNAS_PELADA =
+  "id, titulo, local, data_hora, vagas_goleiros, vagas_linha, quantidade_times, valor_por_jogador, grupo_id, grupo_recurrencia_id, recorrencia, lista_oficial, lista_congelada_em";
+
+function categoriaDe(valor: string | null): Categoria {
+  if (valor === "mensalista" || valor === "premium") return valor;
+  return "comum";
+}
+
+function statusDe(row: JogadorRow): StatusConfirmacao {
+  if (row.status_confirmacao === "presenca" || row.status_confirmacao === "ausencia")
+    return row.status_confirmacao;
+  return row.confirmou ? "presenca" : "pendente";
+}
+
+export function usePeladaLive(peladaId: string | null, aberto: boolean) {
+  const [pelada, setPelada] = useState<PeladaMeta | null>(null);
+  const [jogadores, setJogadores] = useState<JogadorRegistro[]>([]);
+  const [membros, setMembros] = useState<MembroGrupo[]>([]);
+  const [posicoes, setPosicoes] = useState<Record<string, string>>({});
+  const [configuracoes, setConfiguracoes] = useState<ConfiguracoesGrupo | null>(null);
+  const [eu, setEu] = useState<UsuarioAtual | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState("");
+  const [agora, setAgora] = useState(() => Date.now());
+  const [tempoReal, setTempoReal] = useState(false);
+  const [sincronizadoEm, setSincronizadoEm] = useState<number | null>(null);
+
+  const congelandoRef = useRef(false);
+  const congelouFalhouRef = useRef(false);
+
+  const recarregar = useCallback(async () => {
+    if (!peladaId) return;
+
+    const { data: peladaRow, error: erroPelada } = await supabase
+      .from("peladas")
+      .select(COLUNAS_PELADA)
+      .eq("id", peladaId)
+      .single();
+
+    if (erroPelada || !peladaRow) {
+      setErro("Não foi possível carregar esta pelada.");
+      setCarregando(false);
+      return;
+    }
+
+    const meta = peladaRow as unknown as PeladaMeta;
+    setPelada(meta);
+
+    const { data: authData } = await supabase.auth.getUser();
+    const user = authData.user;
+
+    let grupoId = meta.grupo_id;
+    if (!grupoId) {
+      const { data: primeiroGrupo } = await supabase.from("grupos").select("id").limit(1).single();
+      grupoId = (primeiroGrupo as { id: string } | null)?.id ?? null;
+    }
+
+    const [jogadoresResp, membrosResp, grupoResp] = await Promise.all([
+      supabase
+        .from("jogadores_peladas")
+        .select(
+          "id, pelada_id, usuario_id, nome, posicao, confirmou, pagou, status_confirmacao, confirmou_em",
+        )
+        .eq("pelada_id", peladaId)
+        .order("confirmou_em", { ascending: true }),
+      grupoId
+        ? supabase
+            .from("membros_grupo")
+            .select("usuario_id, categoria, papel")
+            .eq("grupo_id", grupoId)
+            .eq("status", "aprovado")
+        : Promise.resolve({ data: [] as MembroRow[] }),
+      grupoId
+        ? supabase.from("grupos").select("id, configuracoes").eq("id", grupoId).single()
+        : Promise.resolve({ data: null }),
+    ]);
+
+    const membroRows = (membrosResp.data ?? []) as MembroRow[];
+    const listaMembros: MembroGrupo[] = membroRows.map((row) => ({
+      usuario_id: row.usuario_id,
+      categoria: categoriaDe(row.categoria),
+      papel: row.papel ?? "membro",
+    }));
+    setMembros(listaMembros);
+
+    const grupo = grupoResp.data as GrupoRow | null;
+    setConfiguracoes(grupo?.configuracoes ?? null);
+
+    const ids = listaMembros.map((membro) => membro.usuario_id);
+    const mapaPosicoes: Record<string, string> = {};
+    if (ids.length > 0) {
+      const { data: perfis } = await supabase
+        .from("perfis")
+        .select("usuario_id, posicao")
+        .in("usuario_id", ids);
+      for (const perfil of (perfis ?? []) as PerfilRow[]) {
+        if (perfil.posicao) mapaPosicoes[perfil.usuario_id] = perfil.posicao;
+      }
+    }
+    setPosicoes(mapaPosicoes);
+
+    const rows = (jogadoresResp.data ?? []) as JogadorRow[];
+    const registros: JogadorRegistro[] = rows.map((row) => {
+      const doMembro = listaMembros.find((membro) => membro.usuario_id === row.usuario_id);
+      return {
+        id: row.id,
+        pelada_id: row.pelada_id,
+        usuario_id: row.usuario_id,
+        nome: row.nome,
+        posicao: row.posicao || mapaPosicoes[row.usuario_id] || "Curinga",
+        categoria: doMembro?.categoria ?? "comum",
+        status_confirmacao: statusDe(row),
+        confirmou_em: row.confirmou_em,
+        pagou: Boolean(row.pagou),
+      };
+    });
+    setJogadores(registros);
+
+    if (user) {
+      const meuMembro = listaMembros.find((membro) => membro.usuario_id === user.id);
+      const metadata = user.user_metadata as { nickname?: string; position?: string } | null;
+      setEu({
+        id: user.id,
+        nome: metadata?.nickname || user.email?.split("@")[0] || "Jogador",
+        posicao: mapaPosicoes[user.id] || metadata?.position || "Curinga",
+        categoria: meuMembro?.categoria ?? "comum",
+        ehAdmin: meuMembro?.papel === "admin" || meuMembro?.papel === "co-admin",
+        ehMensalista: meuMembro?.categoria === "mensalista",
+      });
+    } else {
+      setEu(null);
+    }
+
+    setErro("");
+    setSincronizadoEm(Date.now());
+    setCarregando(false);
+  }, [peladaId]);
+
+  useEffect(() => {
+    if (!aberto || !peladaId) return;
+    setCarregando(true);
+    congelouFalhouRef.current = false;
+    void recarregar();
+  }, [aberto, peladaId, recarregar]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setAgora(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!aberto || !peladaId) return;
+    let ativo = true;
+    let debounce: number | undefined;
+
+    const disparar = () => {
+      window.clearTimeout(debounce);
+      debounce = window.setTimeout(() => {
+        if (ativo) void recarregar();
+      }, 180);
+    };
+
+    const canal = supabase
+      .channel(`pelada-live-${peladaId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "jogadores_peladas",
+          filter: `pelada_id=eq.${peladaId}`,
+        },
+        disparar,
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "peladas", filter: `id=eq.${peladaId}` },
+        disparar,
+      )
+      .subscribe((status) => {
+        if (!ativo) return;
+        setTempoReal(status === "SUBSCRIBED");
+        if (status === "SUBSCRIBED") void recarregar();
+      });
+
+    const polling = window.setInterval(() => {
+      if (document.visibilityState === "visible") void recarregar();
+    }, 12_000);
+
+    const aoVoltar = () => {
+      if (document.visibilityState === "visible") void recarregar();
+    };
+    document.addEventListener("visibilitychange", aoVoltar);
+    window.addEventListener("focus", aoVoltar);
+
+    return () => {
+      ativo = false;
+      window.clearTimeout(debounce);
+      window.clearInterval(polling);
+      document.removeEventListener("visibilitychange", aoVoltar);
+      window.removeEventListener("focus", aoVoltar);
+      setTempoReal(false);
+      void supabase.removeChannel(canal);
+    };
+  }, [aberto, peladaId, recarregar]);
+
+  const congelada = pelada ? passouDoLimite(pelada.data_hora, agora) : false;
+
+  useEffect(() => {
+    if (!aberto || !pelada || !congelada) return;
+    if (pelada.lista_oficial || congelandoRef.current || congelouFalhouRef.current) return;
+
+    congelandoRef.current = true;
+    const alvo = pelada.id;
+
+    void supabase
+      .rpc("processar_lista_oficial", { p_pelada_id: alvo })
+      .then(({ error }) => {
+        if (error) congelouFalhouRef.current = true;
+        return recarregar();
+      })
+      .finally(() => {
+        congelandoRef.current = false;
+      });
+  }, [aberto, pelada, congelada, recarregar]);
+
+  const baseListas: Listas = pelada
+    ? montarListas(
+        jogadores,
+        membros,
+        posicoes,
+        pelada.vagas_goleiros,
+        pelada.vagas_linha,
+        congelada,
+      )
+    : {
+        goleiros: [],
+        esperaGoleiros: [],
+        linha: [],
+        esperaLinha: [],
+        ausentes: [],
+        titulares: [],
+      };
+
+  const snapshot: ListaOficialSnapshot | null = pelada?.lista_oficial ?? null;
+
+  const listasOficiais: Listas | null =
+    congelada && pelada
+      ? montarListas(
+          snapshot ? snapshotParaRegistros(snapshot) : jogadores,
+          membros,
+          posicoes,
+          snapshot?.vagas_goleiros ?? pelada.vagas_goleiros,
+          snapshot?.vagas_linha ?? pelada.vagas_linha,
+          true,
+        )
+      : null;
+
+  function bloqueado(): ResultadoAcao | null {
+    if (!pelada) return { ok: false, mensagem: "Pelada não carregada.", tipo: "erro" };
+    if (passouDoLimite(pelada.data_hora, Date.now())) {
+      void recarregar();
+      return {
+        ok: false,
+        tipo: "aviso",
+        mensagem: `Horário limite (${formatarLimite(pelada.data_hora)}) excedido. A lista oficial já está fechada.`,
+      };
+    }
+    return null;
+  }
+
+  function formatarLimite(dataHora: string): string {
+    return limiteDe(dataHora).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  async function confirmarPresenca(): Promise<ResultadoAcao> {
+    const trava = bloqueado();
+    if (trava) return trava;
+    if (!pelada || !eu) return { ok: false, mensagem: "Faça login para confirmar.", tipo: "erro" };
+
+    const anterior = jogadores;
+    const existente = jogadores.find((jogador) => jogador.usuario_id === eu.id);
+    const carimbo = new Date().toISOString();
+
+    const otimista: JogadorRegistro = {
+      id: existente?.id ?? `tmp-${eu.id}`,
+      pelada_id: pelada.id,
+      usuario_id: eu.id,
+      nome: eu.nome,
+      posicao: eu.posicao,
+      categoria: eu.categoria,
+      status_confirmacao: "presenca",
+      confirmou_em: existente?.confirmou_em ?? carimbo,
+      pagou: existente?.pagou ?? false,
+    };
+
+    setSalvando(true);
+    setJogadores((prev) =>
+      existente
+        ? prev.map((jogador) => (jogador.usuario_id === eu.id ? otimista : jogador))
+        : [...prev, otimista],
+    );
+
+    const resposta = existente
+      ? await supabase
+          .from("jogadores_peladas")
+          .update({
+            status_confirmacao: "presenca",
+            confirmou: true,
+            posicao: eu.posicao,
+            nome: eu.nome,
+            confirmou_em: otimista.confirmou_em,
+          })
+          .eq("id", existente.id)
+      : await supabase.from("jogadores_peladas").insert({
+          pelada_id: pelada.id,
+          usuario_id: eu.id,
+          nome: eu.nome,
+          posicao: eu.posicao,
+          confirmou: true,
+          pagou: false,
+          status_confirmacao: "presenca",
+          confirmou_em: carimbo,
+        });
+
+    if (resposta.error) {
+      setJogadores(anterior);
+      setSalvando(false);
+      return { ok: false, mensagem: "Não foi possível confirmar. Tente novamente.", tipo: "erro" };
+    }
+
+    await recarregar();
+    setSalvando(false);
+    return { ok: true, mensagem: "Presença confirmada! Lista atualizada. ⚽", tipo: "sucesso" };
+  }
+
+  async function confirmarAusencia(): Promise<ResultadoAcao> {
+    const trava = bloqueado();
+    if (trava) return trava;
+    if (!pelada || !eu) return { ok: false, mensagem: "Faça login para responder.", tipo: "erro" };
+    if (!eu.ehMensalista)
+      return { ok: false, mensagem: "Apenas mensalistas podem registrar ausência.", tipo: "erro" };
+
+    const anterior = jogadores;
+    const existente = jogadores.find((jogador) => jogador.usuario_id === eu.id);
+    const carimbo = new Date().toISOString();
+
+    setSalvando(true);
+    setJogadores((prev) => {
+      const otimista: JogadorRegistro = {
+        id: existente?.id ?? `tmp-${eu.id}`,
+        pelada_id: pelada.id,
+        usuario_id: eu.id,
+        nome: eu.nome,
+        posicao: eu.posicao,
+        categoria: eu.categoria,
+        status_confirmacao: "ausencia",
+        confirmou_em: carimbo,
+        pagou: existente?.pagou ?? false,
+      };
+      return existente
+        ? prev.map((jogador) => (jogador.usuario_id === eu.id ? otimista : jogador))
+        : [...prev, otimista];
+    });
+
+    const resposta = existente
+      ? await supabase
+          .from("jogadores_peladas")
+          .update({ status_confirmacao: "ausencia", confirmou: false, confirmou_em: carimbo })
+          .eq("id", existente.id)
+      : await supabase.from("jogadores_peladas").insert({
+          pelada_id: pelada.id,
+          usuario_id: eu.id,
+          nome: eu.nome,
+          posicao: eu.posicao,
+          confirmou: false,
+          pagou: false,
+          status_confirmacao: "ausencia",
+          confirmou_em: carimbo,
+        });
+
+    if (resposta.error) {
+      setJogadores(anterior);
+      setSalvando(false);
+      return { ok: false, mensagem: "Não foi possível registrar ausência.", tipo: "erro" };
+    }
+
+    await recarregar();
+    setSalvando(false);
+    return {
+      ok: true,
+      mensagem: "Ausência registrada. Vaga liberada para os avulsos.",
+      tipo: "sucesso",
+    };
+  }
+
+  async function cancelarPresenca(): Promise<ResultadoAcao> {
+    const trava = bloqueado();
+    if (trava) return trava;
+    if (!pelada || !eu) return { ok: false, mensagem: "Faça login para responder.", tipo: "erro" };
+
+    const existente = jogadores.find((jogador) => jogador.usuario_id === eu.id);
+    if (!existente) return { ok: false, mensagem: "Você não está nesta lista.", tipo: "erro" };
+
+    const anterior = jogadores;
+    setSalvando(true);
+    setJogadores((prev) => prev.filter((jogador) => jogador.usuario_id !== eu.id));
+
+    const { error } = await supabase.from("jogadores_peladas").delete().eq("id", existente.id);
+
+    if (error) {
+      setJogadores(anterior);
+      setSalvando(false);
+      return { ok: false, mensagem: "Não foi possível cancelar.", tipo: "erro" };
+    }
+
+    await recarregar();
+    setSalvando(false);
+    return { ok: true, mensagem: "Presença cancelada. Lista atualizada.", tipo: "sucesso" };
+  }
+
+  async function alternarPagamento(jogador: JogadorRegistro): Promise<ResultadoAcao> {
+    const anterior = jogadores;
+    setJogadores((prev) =>
+      prev.map((item) => (item.id === jogador.id ? { ...item, pagou: !item.pagou } : item)),
+    );
+    const { error } = await supabase
+      .from("jogadores_peladas")
+      .update({ pagou: !jogador.pagou })
+      .eq("id", jogador.id);
+    if (error) {
+      setJogadores(anterior);
+      return { ok: false, mensagem: "Não foi possível alterar o pagamento.", tipo: "erro" };
+    }
+    await recarregar();
+    return {
+      ok: true,
+      mensagem: jogador.pagou ? "Pagamento desmarcado." : "Pagamento confirmado. 💰",
+      tipo: "sucesso",
+    };
+  }
+
+  async function excluirPelada(): Promise<ResultadoAcao> {
+    if (!pelada) return { ok: false, mensagem: "Pelada não carregada.", tipo: "erro" };
+    const { error } = await supabase.from("peladas").delete().eq("id", pelada.id);
+    if (error)
+      return { ok: false, mensagem: "Sem permissão para excluir esta pelada.", tipo: "erro" };
+    return { ok: true, mensagem: "Pelada excluída.", tipo: "sucesso" };
+  }
+
+  async function excluirSerie(): Promise<ResultadoAcao> {
+    if (!pelada?.grupo_recurrencia_id)
+      return { ok: false, mensagem: "Esta pelada não faz parte de uma série.", tipo: "erro" };
+    const { error } = await supabase
+      .from("peladas")
+      .delete()
+      .eq("grupo_recurrencia_id", pelada.grupo_recurrencia_id);
+    if (error) return { ok: false, mensagem: "Sem permissão para excluir a série.", tipo: "erro" };
+    return { ok: true, mensagem: "Série completa excluída.", tipo: "sucesso" };
+  }
+
+  const meuRegistro = eu ? jogadores.find((jogador) => jogador.usuario_id === eu.id) : undefined;
+
+  return {
+    pelada,
+    jogadores,
+    listas: baseListas,
+    listasOficiais,
+    snapshot,
+    configuracoes,
+    eu,
+    meuRegistro,
+    carregando,
+    salvando,
+    erro,
+    agora,
+    congelada,
+    tempoReal,
+    sincronizadoEm,
+    recarregar,
+    confirmarPresenca,
+    confirmarAusencia,
+    cancelarPresenca,
+    alternarPagamento,
+    excluirPelada,
+    excluirSerie,
+  };
+}

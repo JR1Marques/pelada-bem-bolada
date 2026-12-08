@@ -1,83 +1,88 @@
 import { motion } from "framer-motion";
+import { contagem, formatarData, formatarHora, limiteDe, passouDoLimite } from "../lib/pelada";
 
 interface GameCardProps {
-  title: string;
-  date: string;
-  dataHoraIso?: string; // Novo prop para calcular o limite
-  players: number;
-  isLoading?: boolean;
+  titulo: string;
+  dataHora: string;
+  local: string;
+  confirmados: number;
+  vagasTotal: number;
   recorrencia?: string;
+  carregando?: boolean;
   onClick?: () => void;
 }
 
 export const GameCard = ({
-  title,
-  date,
-  dataHoraIso,
-  players,
-  isLoading,
+  titulo,
+  dataHora,
+  local,
+  confirmados,
+  vagasTotal,
   recorrencia,
+  carregando,
   onClick,
 }: GameCardProps) => {
-  if (isLoading) {
+  if (carregando) {
     return (
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        className="bg-white rounded-2xl shadow-md p-5 animate-pulse"
-      >
-        <div className="h-5 bg-gray-200 rounded w-3/4 mb-3" />
-        <div className="h-4 bg-gray-200 rounded w-1/2 mb-3" />
-        <div className="h-4 bg-gray-200 rounded w-1/4" />
-      </motion.div>
+      <div className="animate-pulse rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="mb-3 h-5 w-3/4 rounded bg-slate-200" />
+        <div className="mb-2 h-4 w-1/2 rounded bg-slate-200" />
+        <div className="h-4 w-1/3 rounded bg-slate-200" />
+      </div>
     );
   }
 
-  // Calcula o horário limite (60 minutos antes)
-  const getHorarioLimite = () => {
-    if (!dataHoraIso) return null;
-    const data = new Date(dataHoraIso);
-    data.setMinutes(data.getMinutes() - 60);
-    return data.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-  };
-
-  const horarioLimite = getHorarioLimite();
+  const encerrada = passouDoLimite(dataHora, Date.now());
+  const restante = limiteDe(dataHora).getTime() - Date.now();
+  const lotada = confirmados >= vagasTotal;
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
+    <motion.button
+      type="button"
+      initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
-      whileHover={{ scale: 1.02 }}
-      whileTap={{ scale: 0.98 }}
+      whileHover={{ scale: 1.015 }}
+      whileTap={{ scale: 0.985 }}
       onClick={onClick}
-      className="bg-white rounded-2xl shadow-md p-5 cursor-pointer border border-gray-100 hover:border-pelada-blue transition-colors relative"
+      className="relative w-full overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition-colors hover:border-blue-700"
     >
+      <span
+        className={`absolute inset-y-0 left-0 w-1 ${encerrada ? "bg-amber-400" : lotada ? "bg-rose-500" : "bg-emerald-500"}`}
+      />
+
       {recorrencia && (
-        <div className="absolute top-3 right-3 bg-pelada-blue text-white text-xs font-bold px-2 py-1 rounded-full">
+        <span className="absolute right-3 top-3 rounded-full bg-blue-800 px-2 py-0.5 text-[10px] font-bold text-white">
           🔄 {recorrencia}
-        </div>
+        </span>
       )}
 
-      <h3 className="text-lg font-bold text-gray-800 mb-2 capitalize">{title}</h3>
+      <h3 className="mb-1 pr-20 text-lg font-extrabold capitalize text-slate-800">{titulo}</h3>
+      <p className="mb-2 text-xs text-slate-500">{local}</p>
 
-      <div className="flex items-center gap-2 text-sm text-gray-600 mb-1">
-        <span>📅</span>
-        <span>{date}</span>
+      <div className="mb-2 flex items-center gap-2 text-sm text-slate-600">
+        <span aria-hidden="true">📅</span>
+        <span className="capitalize">{formatarData(dataHora)}</span>
       </div>
 
-      {horarioLimite && (
-        <div className="flex items-center gap-2 text-xs text-orange-600 font-semibold mb-2 bg-orange-50 w-fit px-2 py-1 rounded-md">
-          <span>⏰</span>
-          <span>Confirmações até: {horarioLimite}</span>
-        </div>
-      )}
+      <div
+        className={`mb-2 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-bold ${
+          encerrada ? "bg-amber-50 text-amber-700" : "bg-sky-50 text-sky-700"
+        }`}
+      >
+        <span aria-hidden="true">⏰</span>
+        {encerrada
+          ? `Confirmações encerradas às ${formatarHora(limiteDe(dataHora).toISOString())}`
+          : `Confirmar até ${formatarHora(limiteDe(dataHora).toISOString())} · ${contagem(restante)}`}
+      </div>
 
-      <div className="flex items-center gap-2 text-sm text-gray-600">
-        <span>👥</span>
+      <div className="flex items-center gap-2 text-sm text-slate-600">
+        <span aria-hidden="true">👥</span>
         <span>
-          {players} {players === 1 ? "jogador confirmado" : "jogadores confirmados"}
+          <strong className={lotada ? "text-rose-600" : "text-slate-800"}>{confirmados}</strong>
+          {" / "}
+          {vagasTotal} confirmados
         </span>
       </div>
-    </motion.div>
+    </motion.button>
   );
 };

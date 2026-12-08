@@ -1,279 +1,229 @@
 import { motion } from "framer-motion";
-import { useCallback, useEffect, useState } from "react";
-import { supabase } from "../lib/supabase";
-
-interface Jogador {
-  id: string;
-  usuario_id: string;
-  nome: string;
-  posicao: string;
-  categoria: string;
-  status_confirmacao: string;
-  confirmou_em: string;
-}
+import {
+  classeCategoria,
+  type JogadorRegistro,
+  type Listas,
+  type Slot,
+  siglaCategoria,
+} from "../lib/pelada";
 
 interface PeladaListasProps {
-  peladaId: string;
+  listas: Listas;
   vagasGoleiros: number;
   vagasLinha: number;
-  dataHora: string;
+  meuUsuarioId: string | null;
 }
 
-const processarLista = (jogadores: Jogador[], vagas: number, dataHora: string) => {
-  const agora = new Date();
-  const limite = new Date(dataHora);
-  limite.setMinutes(limite.getMinutes() - 60);
-  const passouLimite = agora >= limite;
+function chaveSlot(slot: Slot, prefixo: string): string {
+  if (slot.tipo === "jogador") return `${prefixo}-${slot.jogador.id}`;
+  return `${prefixo}-${slot.tipo}-${slot.ordem}`;
+}
 
-  const mensalistasPresenca = jogadores.filter((j) => j.categoria === "mensalista");
-  const avulsosPresenca = jogadores.filter((j) => j.categoria !== "mensalista");
+const TituloSecao = ({
+  icone,
+  texto,
+  contador,
+  tom,
+}: {
+  icone: string;
+  texto: string;
+  contador: string;
+  tom: string;
+}) => (
+  <div className="flex items-center gap-2">
+    <span
+      className={`flex h-6 w-6 items-center justify-center rounded-md text-xs ${tom}`}
+      aria-hidden="true"
+    >
+      {icone}
+    </span>
+    <h4 className="flex-1 text-sm font-bold text-slate-800">{texto}</h4>
+    <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-600">
+      {contador}
+    </span>
+  </div>
+);
 
-  const mensalistasPendentes = mensalistasPresenca.filter(
-    (j) => j.status_confirmacao === "pendente",
+const LinhaSlot = ({ slot, prefixo }: { slot: Slot; prefixo: string }) => {
+  const numero = (
+    <span className="w-6 shrink-0 text-right font-mono text-xs font-bold text-slate-400">
+      {slot.ordem}.
+    </span>
   );
 
-  const titulares: (Jogador | null)[] = Array(vagas).fill(null);
-
-  let idx = 0;
-  for (const j of mensalistasPresenca) {
-    if (idx < vagas) {
-      titulares[idx] = j;
-      idx++;
-    }
+  if (slot.tipo === "vazia") {
+    return (
+      <motion.div
+        key={chaveSlot(slot, prefixo)}
+        initial={{ opacity: 0, x: -8 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ delay: Math.min(slot.ordem * 0.02, 0.3) }}
+        className="flex items-center gap-2 rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-2 py-1.5"
+      >
+        {numero}
+        <span className="text-xs italic text-slate-400">vaga livre</span>
+      </motion.div>
+    );
   }
 
-  for (const j of mensalistasPendentes) {
-    if (idx < vagas && !passouLimite) {
-      titulares[idx] = { ...j, nome: `${j.nome} (pendente)` };
-      idx++;
-    }
+  if (slot.tipo === "reservada") {
+    return (
+      <motion.div
+        key={chaveSlot(slot, prefixo)}
+        initial={{ opacity: 0, x: -8 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ delay: Math.min(slot.ordem * 0.02, 0.3) }}
+        className="flex items-center gap-2 rounded-lg border border-dashed border-amber-300 bg-amber-50 px-2 py-1.5"
+      >
+        {numero}
+        <span className="flex-1 text-xs font-semibold text-amber-700">reservada · mensalista</span>
+        <span className="rounded-full bg-amber-400 px-1.5 text-[10px] font-black text-amber-950">
+          M
+        </span>
+      </motion.div>
+    );
   }
 
-  const avulsosOrdenados = [...avulsosPresenca].sort((a, b) => {
-    if (a.categoria === "premium" && b.categoria !== "premium") return -1;
-    if (b.categoria === "premium" && a.categoria !== "premium") return 1;
-    return new Date(a.confirmou_em).getTime() - new Date(b.confirmou_em).getTime();
-  });
-
-  let idxAvulso = 0;
-  for (let i = 0; i < vagas && idxAvulso < avulsosOrdenados.length; i++) {
-    if (titulares[i] === null) {
-      titulares[i] = avulsosOrdenados[idxAvulso];
-      idxAvulso++;
-    }
-  }
-
-  const espera = avulsosOrdenados.slice(idxAvulso);
-
-  return { titulares, espera };
+  const jogador = slot.jogador;
+  return (
+    <motion.div
+      key={chaveSlot(slot, prefixo)}
+      layout
+      initial={{ opacity: 0, x: -8 }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={{ delay: Math.min(slot.ordem * 0.02, 0.3) }}
+      className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 shadow-sm"
+    >
+      {numero}
+      <span className="flex-1 truncate text-sm font-semibold capitalize text-slate-800">
+        {jogador.nome}
+      </span>
+      {jogador.pagou && (
+        <span className="text-[10px] font-bold text-emerald-600" title="Pago">
+          R$
+        </span>
+      )}
+      <span
+        className={`rounded-full px-1.5 text-[10px] font-black ${classeCategoria(jogador.categoria)}`}
+      >
+        {siglaCategoria(jogador.categoria)}
+      </span>
+    </motion.div>
+  );
 };
 
+const ListaEspera = ({
+  titulo,
+  jogadores,
+  prefixo,
+}: {
+  titulo: string;
+  jogadores: JogadorRegistro[];
+  prefixo: string;
+}) => (
+  <div className="space-y-1.5">
+    <TituloSecao
+      icone="⏳"
+      texto={titulo}
+      contador={String(jogadores.length)}
+      tom="bg-slate-200 text-slate-700"
+    />
+    {jogadores.length === 0 ? (
+      <p className="pl-8 text-xs italic text-slate-400">ninguém na espera</p>
+    ) : (
+      jogadores.map((jogador, posicao) => (
+        <motion.div
+          key={`${prefixo}-${jogador.id}`}
+          layout
+          initial={{ opacity: 0, x: -8 }}
+          animate={{ opacity: 1, x: 0 }}
+          className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5"
+        >
+          <span className="w-6 shrink-0 text-right font-mono text-xs font-bold text-slate-400">
+            {posicao + 1}.
+          </span>
+          <span className="flex-1 truncate text-sm font-medium capitalize text-slate-700">
+            {jogador.nome}
+          </span>
+          <span
+            className={`rounded-full px-1.5 text-[10px] font-black ${classeCategoria(jogador.categoria)}`}
+          >
+            {siglaCategoria(jogador.categoria)}
+          </span>
+        </motion.div>
+      ))
+    )}
+  </div>
+);
+
 export const PeladaListas = ({
-  peladaId,
+  listas,
   vagasGoleiros,
   vagasLinha,
-  dataHora,
+  meuUsuarioId,
 }: PeladaListasProps) => {
-  const [goleirosTitulares, setGoleirosTitulares] = useState<(Jogador | null)[]>([]);
-  const [goleirosEspera, setGoleirosEspera] = useState<Jogador[]>([]);
-  const [linhaTitulares, setLinhaTitulares] = useState<(Jogador | null)[]>([]);
-  const [linhaEspera, setLinhaEspera] = useState<Jogador[]>([]);
-  const [mensalistasAusentes, setMensalistasAusentes] = useState<Jogador[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const carregarListas = useCallback(async () => {
-    setLoading(true);
-
-    const { data: jogadores } = await supabase
-      .from("jogadores_peladas")
-      .select("*")
-      .eq("pelada_id", peladaId)
-      .order("confirmou_em", { ascending: true });
-
-    if (!jogadores || jogadores.length === 0) {
-      setGoleirosTitulares(Array(vagasGoleiros).fill(null));
-      setGoleirosEspera([]);
-      setLinhaTitulares(Array(vagasLinha).fill(null));
-      setLinhaEspera([]);
-      setMensalistasAusentes([]);
-      setLoading(false);
-      return;
-    }
-
-    const jogadoresComDetalhes: Jogador[] = [];
-
-    for (const j of jogadores) {
-      let posicao = j.posicao;
-
-      if (!posicao || posicao === "Curinga") {
-        const { data: perfil } = await supabase
-          .from("perfis")
-          .select("posicao")
-          .eq("usuario_id", j.usuario_id)
-          .single();
-        if (perfil?.posicao) {
-          posicao = perfil.posicao;
-        }
-      }
-
-      const { data: membroData } = await supabase
-        .from("membros_grupo")
-        .select("categoria")
-        .eq("usuario_id", j.usuario_id)
-        .single();
-
-      jogadoresComDetalhes.push({
-        id: j.id,
-        usuario_id: j.usuario_id,
-        nome: j.nome,
-        posicao: posicao || "Curinga",
-        categoria: membroData?.categoria || "comum",
-        status_confirmacao: j.status_confirmacao || "pendente",
-        confirmou_em: j.confirmou_em,
-      });
-    }
-
-    const ausentes = jogadoresComDetalhes.filter(
-      (j) => j.categoria === "mensalista" && j.status_confirmacao === "ausencia",
-    );
-    setMensalistasAusentes(ausentes);
-
-    const presentes = jogadoresComDetalhes.filter((j) => j.status_confirmacao === "presenca");
-
-    const goleiros = presentes.filter((j) => j.posicao === "Goleiro");
-    const linha = presentes.filter((j) => j.posicao !== "Goleiro");
-
-    const golResult = processarLista(goleiros, vagasGoleiros, dataHora);
-    const linResult = processarLista(linha, vagasLinha, dataHora);
-
-    setGoleirosTitulares(golResult.titulares);
-    setGoleirosEspera(golResult.espera);
-    setLinhaTitulares(linResult.titulares);
-    setLinhaEspera(linResult.espera);
-
-    setLoading(false);
-  }, [peladaId, vagasGoleiros, vagasLinha, dataHora]);
-
-  useEffect(() => {
-    carregarListas();
-
-    const subscription = supabase
-      .channel(`pelada-${peladaId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "jogadores_peladas",
-          filter: `pelada_id=eq.${peladaId}`,
-        },
-        () => {
-          carregarListas();
-        },
-      )
-      .subscribe();
-
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, [carregarListas, peladaId]);
-
-  const renderListaTitulares = (titulo: string, jogadores: (Jogador | null)[], cor: string) => (
-    <div className="space-y-2">
-      <h4 className={`font-bold text-sm ${cor}`}>{titulo}</h4>
-      {jogadores.map((j, i) => (
-        <motion.div
-          key={j ? j.id : `${titulo}-vaga-${i}`}
-          initial={{ opacity: 0, x: -10 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ delay: i * 0.05 }}
-          className={`flex justify-between items-center p-2 rounded-lg text-sm ${
-            j ? "bg-gray-50" : "bg-gray-50/50"
-          }`}
-        >
-          <span className={`font-medium ${j ? "" : "text-gray-400"}`}>
-            {i + 1}. {j ? j.nome : "—"}
-          </span>
-          {j && (
-            <span className="text-xs text-gray-500">
-              {j.categoria === "mensalista" ? "M" : j.categoria === "premium" ? "P" : "C"}
-            </span>
-          )}
-        </motion.div>
-      ))}
-    </div>
-  );
-
-  const renderListaEspera = (titulo: string, jogadores: Jogador[], cor: string) => (
-    <div className="space-y-2">
-      <h4 className={`font-bold text-sm ${cor}`}>{titulo}</h4>
-      {jogadores.length === 0 ? (
-        <p className="text-xs text-gray-400 italic">Nenhum jogador na espera</p>
-      ) : (
-        jogadores.map((j, i) => (
-          <motion.div
-            key={j.id}
-            initial={{ opacity: 0, x: -10 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: i * 0.05 }}
-            className="flex justify-between items-center bg-gray-50 p-2 rounded-lg text-sm"
-          >
-            <span className="font-medium">
-              {i + 1}. {j.nome}
-            </span>
-            <span className="text-xs text-gray-500">
-              {j.categoria === "mensalista" ? "M" : j.categoria === "premium" ? "P" : "C"}
-            </span>
-          </motion.div>
-        ))
-      )}
-    </div>
-  );
-
-  if (loading) {
-    return (
-      <div className="space-y-3">
-        {[1, 2, 3, 4].map((num) => (
-          <div key={`skeleton-${num}`} className="h-16 bg-gray-200 rounded-lg animate-pulse" />
-        ))}
-      </div>
-    );
-  }
+  const goleirosOcupados = listas.goleiros.filter((slot) => slot.tipo === "jogador").length;
+  const linhaOcupados = listas.linha.filter((slot) => slot.tipo === "jogador").length;
 
   return (
     <div className="space-y-4">
-      <h3 className="font-bold text-gray-700 text-sm uppercase tracking-wide">
-        Lista de Confirmação
-      </h3>
+      <div className="flex items-center justify-between">
+        <h3 className="text-xs font-black uppercase tracking-widest text-slate-500">
+          Lista de confirmação
+        </h3>
+        {meuUsuarioId && <span className="font-mono text-[10px] text-slate-400">ao vivo</span>}
+      </div>
 
-      {renderListaTitulares(
-        `Goleiros (${goleirosTitulares.filter((j) => j !== null).length}/${vagasGoleiros})`,
-        goleirosTitulares,
-        "text-pelada-blue",
-      )}
-      {renderListaEspera("Espera Goleiros", goleirosEspera, "text-gray-600")}
-      {renderListaTitulares(
-        `Jogadores de Linha (${linhaTitulares.filter((j) => j !== null).length}/${vagasLinha})`,
-        linhaTitulares,
-        "text-green-600",
-      )}
-      {renderListaEspera("Espera para Linha", linhaEspera, "text-gray-600")}
+      <div className="space-y-1.5">
+        <TituloSecao
+          icone="🧤"
+          texto="Goleiros"
+          contador={`${goleirosOcupados}/${vagasGoleiros}`}
+          tom="bg-sky-100 text-sky-700"
+        />
+        {listas.goleiros.map((slot) => (
+          <LinhaSlot key={chaveSlot(slot, "gol")} slot={slot} prefixo="gol" />
+        ))}
+      </div>
 
-      <div className="space-y-2">
-        <h4 className="font-bold text-sm text-red-500">Mensalistas Ausentes</h4>
-        {mensalistasAusentes.length === 0 ? (
-          <p className="text-xs text-gray-400 italic">Nenhum mensalista confirmou ausência</p>
+      <ListaEspera titulo="Espera Goleiros" jogadores={listas.esperaGoleiros} prefixo="gol-esp" />
+
+      <div className="space-y-1.5">
+        <TituloSecao
+          icone="👟"
+          texto="Jogadores de Linha"
+          contador={`${linhaOcupados}/${vagasLinha}`}
+          tom="bg-emerald-100 text-emerald-700"
+        />
+        {listas.linha.map((slot) => (
+          <LinhaSlot key={chaveSlot(slot, "lin")} slot={slot} prefixo="lin" />
+        ))}
+      </div>
+
+      <ListaEspera titulo="Espera para Linha" jogadores={listas.esperaLinha} prefixo="lin-esp" />
+
+      <div className="space-y-1.5">
+        <TituloSecao
+          icone="🚫"
+          texto="Mensalistas Ausentes"
+          contador={String(listas.ausentes.length)}
+          tom="bg-rose-100 text-rose-700"
+        />
+        {listas.ausentes.length === 0 ? (
+          <p className="pl-8 text-xs italic text-slate-400">nenhuma ausência registrada</p>
         ) : (
-          mensalistasAusentes.map((j, i) => (
+          listas.ausentes.map((jogador) => (
             <motion.div
-              key={j.id}
-              initial={{ opacity: 0, x: -10 }}
+              key={`aus-${jogador.id}`}
+              layout
+              initial={{ opacity: 0, x: -8 }}
               animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: i * 0.05 }}
-              className="flex justify-between items-center bg-red-50 p-2 rounded-lg text-sm"
+              className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5"
             >
-              <span className="font-medium line-through text-red-400">{j.nome}</span>
-              <span className="text-xs bg-red-100 text-red-600 px-2 py-0.5 rounded-full font-bold">
+              <span className="flex-1 truncate text-sm font-medium capitalize text-rose-500 line-through">
+                {jogador.nome}
+              </span>
+              <span className="rounded-full bg-rose-500 px-1.5 text-[10px] font-black text-white">
                 M
               </span>
             </motion.div>
@@ -281,13 +231,15 @@ export const PeladaListas = ({
         )}
       </div>
 
-      <div className="text-xs text-gray-500 bg-gray-50 p-2 rounded-lg space-y-1">
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-600">
         <p>
-          <strong>Legenda:</strong> M = Mensalista | P = Premium | C = Comum
+          <strong className="text-amber-600">M</strong> Mensalista ·{" "}
+          <strong className="text-sky-600">P</strong> Premium ·{" "}
+          <strong className="text-slate-600">C</strong> Comum
         </p>
-        <p>
-          <strong>Regra:</strong> Mensalistas têm prioridade. Avulsos entram quando mensalistas
-          liberam vaga ou passa o horário limite (60 min antes).
+        <p className="mt-1">
+          Mensalista entra direto. Avulso assume vaga quando um mensalista registra ausência ou
+          quando o prazo encerra.
         </p>
       </div>
     </div>

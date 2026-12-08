@@ -1,338 +1,104 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
-import { supabase } from "../lib/supabase";
+import { usePeladaLive } from "../hooks/usePeladaLive";
+import {
+  classeCategoria,
+  contagem,
+  formatarData,
+  formatarHora,
+  type JogadorRegistro,
+  limiteDe,
+  resumoFinanceiro,
+  siglaCategoria,
+  sortearTimes,
+  type Time,
+} from "../lib/pelada";
 import { ListaOficial } from "./ListaOficial";
 import { PeladaListas } from "./PeladaListas";
 
 interface PeladaDetailsModalProps {
   peladaId: string | null;
-  valorPorJogador?: number;
   isOpen: boolean;
   onClose: () => void;
+  onChanged?: () => void;
 }
 
-interface Jogador {
-  id: string;
-  usuario_id: string;
-  nome: string;
-  confirmou: boolean;
-  pagou: boolean;
-  status_confirmacao?: string;
+interface Aviso {
+  texto: string;
+  tipo: "sucesso" | "erro" | "aviso";
 }
 
-interface Pelada {
-  vagas_goleiros: number;
-  vagas_linha: number;
-  quantidade_times: number;
-  data_hora: string;
-  grupo_recurrencia_id: string | null;
-  recorrencia: string;
-}
+const estiloAviso: Record<Aviso["tipo"], string> = {
+  sucesso: "border-emerald-300 bg-emerald-50 text-emerald-800",
+  erro: "border-rose-300 bg-rose-50 text-rose-800",
+  aviso: "border-amber-300 bg-amber-50 text-amber-800",
+};
 
 export const PeladaDetailsModal = ({
   peladaId,
-  valorPorJogador = 0,
   isOpen,
   onClose,
+  onChanged,
 }: PeladaDetailsModalProps) => {
-  const [jogadores, setJogadores] = useState<Jogador[]>([]);
-  const [pelada, setPelada] = useState<Pelada | null>(null);
-  const [_loading, setLoading] = useState(true);
-  const [confirming, setConfirming] = useState(false);
-  const [timeA, setTimeA] = useState<Jogador[]>([]);
-  const [timeB, setTimeB] = useState<Jogador[]>([]);
-  const [dividindo, setDividindo] = useState(false);
-  const [mensagemSucesso, setMensagemSucesso] = useState("");
-  const [ehAdmin, setEhAdmin] = useState(false);
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-  const [passouLimite, setPassouLimite] = useState(false);
+  const live = usePeladaLive(peladaId, isOpen);
+  const [aviso, setAviso] = useState<Aviso | null>(null);
+  const [times, setTimes] = useState<Time[]>([]);
+  const [sorteando, setSorteando] = useState(false);
+  const [confirmandoExclusao, setConfirmandoExclusao] = useState<"pelada" | "serie" | null>(null);
 
   useEffect(() => {
-    if (!isOpen || !peladaId) return;
-
-    const fetchData = async () => {
-      setLoading(true);
-      setMensagemSucesso("");
-
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      setCurrentUserId(user?.id || null);
-
-      if (user) {
-        const { data: grupo } = await supabase.from("grupos").select("id").limit(1).single();
-        if (grupo) {
-          const { data: meuMembro } = await supabase
-            .from("membros_grupo")
-            .select("papel, categoria")
-            .eq("grupo_id", grupo.id)
-            .eq("usuario_id", user.id)
-            .single();
-          setEhAdmin(meuMembro?.papel === "admin" || meuMembro?.papel === "co-admin");
-        }
-      }
-
-      const { data: peladaData } = await supabase
-        .from("peladas")
-        .select(
-          "vagas_goleiros, vagas_linha, quantidade_times, data_hora, grupo_recurrencia_id, recorrencia",
-        )
-        .eq("id", peladaId)
-        .single();
-
-      if (peladaData) {
-        setPelada(peladaData);
-      }
-
-      const { data, error } = await supabase
-        .from("jogadores_peladas")
-        .select("*")
-        .eq("pelada_id", peladaId);
-
-      if (!error && data) {
-        setJogadores(data);
-      }
-      setLoading(false);
-    };
-
-    fetchData();
-    setTimeA([]);
-    setTimeB([]);
-  }, [isOpen, peladaId]);
+    if (!aviso) return;
+    const timer = window.setTimeout(() => setAviso(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [aviso]);
 
   useEffect(() => {
+    if (!isOpen) {
+      setTimes([]);
+      setAviso(null);
+      setConfirmandoExclusao(null);
+    }
+  }, [isOpen]);
+
+  const pelada = live.pelada;
+  const financeiro = resumoFinanceiro(
+    live.jogadores,
+    live.configuracoes,
+    pelada?.valor_por_jogador ?? 0,
+  );
+
+  async function executar(
+    acao: () => Promise<{ ok: boolean; mensagem: string; tipo: Aviso["tipo"] }>,
+  ) {
+    const resultado = await acao();
+    setAviso({ texto: resultado.mensagem, tipo: resultado.tipo });
+    if (resultado.ok) onChanged?.();
+  }
+
+  function dividir() {
     if (!pelada) return;
-    const verificarLimite = () => {
-      const agora = new Date();
-      const limite = new Date(pelada.data_hora);
-      limite.setMinutes(limite.getMinutes() - 60);
-      setPassouLimite(agora >= limite);
-    };
-    verificarLimite();
-    const intervalo = setInterval(verificarLimite, 30000);
-    return () => clearInterval(intervalo);
-  }, [pelada]);
+    setSorteando(true);
+    const presentes = live.listas.titulares;
+    window.setTimeout(() => {
+      setTimes(sortearTimes(presentes, pelada.quantidade_times));
+      setSorteando(false);
+    }, 700);
+  }
 
-  const mostrarMensagem = (texto: string) => {
-    setMensagemSucesso(texto);
-    if (texto.includes("limite")) {
-      setTimeout(() => window.location.reload(), 2000);
-    } else {
-      setTimeout(() => setMensagemSucesso(""), 4000);
+  async function excluir() {
+    const resultado =
+      confirmandoExclusao === "serie" ? await live.excluirSerie() : await live.excluirPelada();
+    setAviso({ texto: resultado.mensagem, tipo: resultado.tipo });
+    setConfirmandoExclusao(null);
+    if (resultado.ok) {
+      onChanged?.();
+      window.setTimeout(onClose, 900);
     }
-  };
+  }
 
-  const validarTempoRestante = (): boolean => {
-    if (!pelada) return false;
-    const agora = new Date();
-    const limite = new Date(pelada.data_hora);
-    limite.setMinutes(limite.getMinutes() - 60);
-
-    if (agora >= limite) {
-      mostrarMensagem(
-        "⏰ O horário limite já passou. A página será atualizada para mostrar a lista congelada.",
-      );
-      return false;
-    }
-    return true;
-  };
-
-  const buscarPosicaoDoUsuario = async (userId: string): Promise<string> => {
-    const { data: perfil } = await supabase
-      .from("perfis")
-      .select("posicao")
-      .eq("usuario_id", userId)
-      .single();
-    if (perfil?.posicao) return perfil.posicao;
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (user?.id === userId && user.user_metadata?.position) return user.user_metadata.position;
-    return "Curinga";
-  };
-
-  const handleConfirmar = async () => {
-    if (!peladaId) return;
-    if (!validarTempoRestante()) return;
-
-    setConfirming(true);
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) {
-      setConfirming(false);
-      return;
-    }
-
-    const jaConfirmou = jogadores.find((j) => j.usuario_id === user.id);
-
-    try {
-      if (jaConfirmou) {
-        if (jaConfirmou.status_confirmacao === "presenca") {
-          await supabase.from("jogadores_peladas").delete().eq("id", jaConfirmou.id);
-          mostrarMensagem("Sua presença foi cancelada. Atualizando...");
-        } else {
-          const posicao = await buscarPosicaoDoUsuario(user.id);
-          await supabase
-            .from("jogadores_peladas")
-            .update({
-              status_confirmacao: "presenca",
-              confirmou: true,
-              confirmou_em: new Date().toISOString(),
-              posicao,
-            })
-            .eq("id", jaConfirmou.id);
-          mostrarMensagem("Você confirmou sua presença! ⚽ Atualizando...");
-        }
-      } else {
-        const nomeExibicao = user.user_metadata?.nickname || user.email?.split("@")[0] || "Jogador";
-        const posicao = await buscarPosicaoDoUsuario(user.id);
-        await supabase.from("jogadores_peladas").insert({
-          pelada_id: peladaId,
-          usuario_id: user.id,
-          nome: nomeExibicao,
-          confirmou: true,
-          pagou: false,
-          status_confirmacao: "presenca",
-          confirmou_em: new Date().toISOString(),
-          posicao,
-        });
-        mostrarMensagem("Você confirmou sua presença! ⚽ Atualizando...");
-      }
-
-      setTimeout(() => window.location.reload(), 1500);
-    } catch {
-      mostrarMensagem("Erro ao processar. Tente novamente.");
-      setConfirming(false);
-    }
-  };
-
-  const handleConfirmarAusencia = async () => {
-    if (!peladaId || !currentUserId) return;
-    if (!validarTempoRestante()) return;
-
-    setConfirming(true);
-    const jaConfirmou = jogadores.find((j) => j.usuario_id === currentUserId);
-
-    try {
-      if (jaConfirmou) {
-        await supabase
-          .from("jogadores_peladas")
-          .update({
-            status_confirmacao: "ausencia",
-            confirmou: false,
-            confirmou_em: new Date().toISOString(),
-          })
-          .eq("id", jaConfirmou.id);
-      } else {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        const nomeExibicao =
-          user?.user_metadata?.nickname || user?.email?.split("@")[0] || "Jogador";
-        await supabase.from("jogadores_peladas").insert({
-          pelada_id: peladaId,
-          usuario_id: currentUserId,
-          nome: nomeExibicao,
-          confirmou: false,
-          pagou: false,
-          status_confirmacao: "ausencia",
-          confirmou_em: new Date().toISOString(),
-          posicao: await buscarPosicaoDoUsuario(currentUserId),
-        });
-      }
-      mostrarMensagem("Ausência confirmada. Atualizando...");
-      setTimeout(() => window.location.reload(), 1500);
-    } catch {
-      mostrarMensagem("Erro ao processar. Tente novamente.");
-      setConfirming(false);
-    }
-  };
-
-  const handleExcluirPelada = async () => {
-    if (!peladaId) return;
-    const { error } = await supabase.from("peladas").delete().eq("id", peladaId);
-    if (!error) {
-      mostrarMensagem("Pelada excluída com sucesso.");
-      setTimeout(() => window.location.reload(), 1500);
-    } else {
-      mostrarMensagem("Erro ao excluir pelada.");
-    }
-  };
-
-  const handleExcluirSerieCompleta = async () => {
-    if (!pelada?.grupo_recorrentencia_id) return;
-    const { error } = await supabase
-      .from("peladas")
-      .delete()
-      .eq("grupo_recorrentencia_id", pelada.grupo_recorrentencia_id);
-    if (!error) {
-      mostrarMensagem("Série completa excluída com sucesso.");
-      setTimeout(() => window.location.reload(), 1500);
-    } else {
-      mostrarMensagem("Erro ao excluir série.");
-    }
-  };
-
-  const shuffleArray = (array: Jogador[]) => {
-    const newArray = [...array];
-    for (let i = newArray.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [newArray[i], newArray[j]] = [newArray[j], newArray[i]];
-    }
-    return newArray;
-  };
-
-  const handleDividirTimes = async () => {
-    if (!validarTempoRestante()) return;
-    const confirmados = jogadores.filter((j) => j.confirmou && j.status_confirmacao === "presenca");
-    if (confirmados.length < 2 || !pelada) return;
-
-    setDividindo(true);
-    const jogadoresComPosicao: { jogador: Jogador; posicao: string }[] = [];
-    for (const j of confirmados) {
-      const posicao = j.posicao || (await buscarPosicaoDoUsuario(j.usuario_id));
-      jogadoresComPosicao.push({ jogador: j, posicao });
-    }
-
-    const goleiros = jogadoresComPosicao.filter((j) => j.posicao === "Goleiro");
-    const linha = jogadoresComPosicao.filter((j) => j.posicao !== "Goleiro");
-    const linhaEmbaralhada = shuffleArray(linha.map((j) => j.jogador));
-
-    const times: Jogador[][] = Array.from({ length: pelada.quantidade_times }, () => []);
-    linhaEmbaralhada.forEach((jogador, index) => {
-      times[index % pelada.quantidade_times].push(jogador);
-    });
-    goleiros.forEach((g, index) => {
-      if (index < pelada.quantidade_times) times[index].unshift(g.jogador);
-    });
-
-    setTimeA(times[0] || []);
-    setTimeB(times[1] || []);
-    setDividindo(false);
-  };
-
-  const totalConfirmados = jogadores.filter(
-    (j) => j.confirmou && j.status_confirmacao === "presenca",
-  ).length;
-  const totalPagantes = jogadores.filter((j) => j.pagou).length;
-  const totalEsperado = totalConfirmados * valorPorJogador;
-  const totalArrecadado = totalPagantes * valorPorJogador;
-  const faltaArrecadar = totalEsperado - totalArrecadado;
-
-  const jaConfirmou = currentUserId
-    ? jogadores.some((j) => j.usuario_id === currentUserId && j.status_confirmacao === "presenca")
-    : false;
-  const jaConfirmouAusencia = currentUserId
-    ? jogadores.some((j) => j.usuario_id === currentUserId && j.status_confirmacao === "ausencia")
-    : false;
-
-  const formatarRecorrencia = (rec: string) => {
-    if (rec === "semanal") return "Semanal";
-    if (rec === "quinzenal") return "Quinzenal";
-    if (rec === "mensal") return "Mensal";
-    return null;
-  };
+  const restante = pelada ? limiteDe(pelada.data_hora).getTime() - live.agora : 0;
+  const meuStatus = live.meuRegistro?.status_confirmacao ?? null;
+  const podeResponder = !live.congelada && Boolean(live.eu);
 
   return (
     <AnimatePresence>
@@ -341,246 +107,365 @@ export const PeladaDetailsModal = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
           onClick={onClose}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
         >
+          <style>{`
+            .pelada-scroll{scrollbar-width:thin;scrollbar-color:#0ea5e9 #e2e8f0}
+            .pelada-scroll::-webkit-scrollbar{width:8px}
+            .pelada-scroll::-webkit-scrollbar-track{background:#e2e8f0;border-radius:999px}
+            .pelada-scroll::-webkit-scrollbar-thumb{background:linear-gradient(#0ea5e9,#1e3a8a);border-radius:999px}
+            .pelada-scroll::-webkit-scrollbar-thumb:hover{background:#0284c7}
+          `}</style>
+
           <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 20 }}
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto"
+            initial={{ opacity: 0, y: 40, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 40, scale: 0.98 }}
+            transition={{ type: "spring", damping: 26, stiffness: 300 }}
+            onClick={(evento) => evento.stopPropagation()}
+            className="pelada-scroll max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
           >
-            <div className="p-6">
-              <div className="flex justify-between items-center mb-6">
-                <h2 className="text-xl font-bold text-pelada-blue">Detalhes da Pelada</h2>
+            <header className="sticky top-0 z-10 border-b border-slate-200 bg-gradient-to-r from-blue-900 via-blue-800 to-sky-700 px-5 py-4 text-white">
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <h2 className="truncate text-lg font-extrabold capitalize">
+                    {pelada?.titulo ?? "Pelada"}
+                  </h2>
+                  <p className="truncate text-xs text-sky-100">
+                    {pelada ? `${formatarData(pelada.data_hora)} · ${pelada.local}` : "carregando…"}
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="text-gray-400 hover:text-gray-600 text-2xl"
+                  aria-label="Fechar"
+                  className="rounded-full bg-white/15 px-2 text-xl leading-none transition-colors hover:bg-white/30"
                 >
-                  &times;
+                  ×
                 </button>
               </div>
 
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-full px-2 py-1 text-[11px] font-bold ${
+                    live.congelada
+                      ? "bg-amber-400 text-amber-950"
+                      : "bg-emerald-400 text-emerald-950"
+                  }`}
+                >
+                  {live.congelada
+                    ? "🔒 confirmações encerradas"
+                    : `⏰ até ${pelada ? formatarHora(limiteDe(pelada.data_hora).toISOString()) : "--:--"} · ${contagem(restante)}`}
+                </span>
+                <span className="flex items-center gap-1 rounded-full bg-white/15 px-2 py-1 text-[11px] font-semibold">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${live.tempoReal ? "animate-pulse bg-emerald-300" : "bg-amber-300"}`}
+                  />
+                  {live.tempoReal ? "tempo real" : "sincronizando"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void live.recarregar()}
+                  className="rounded-full bg-white/15 px-2 py-1 text-[11px] font-semibold transition-colors hover:bg-white/30"
+                >
+                  ⟳ atualizar
+                </button>
+              </div>
+            </header>
+
+            <div className="space-y-5 p-5">
               <AnimatePresence>
-                {mensagemSucesso && (
+                {aviso && (
                   <motion.div
-                    initial={{ opacity: 0, y: -10, height: 0 }}
+                    initial={{ opacity: 0, y: -8, height: 0 }}
                     animate={{ opacity: 1, y: 0, height: "auto" }}
-                    exit={{ opacity: 0, y: -10, height: 0 }}
-                    className={`mb-4 border text-sm font-medium p-3 rounded-lg text-center ${mensagemSucesso.includes("⏰") ? "bg-orange-50 border-orange-200 text-orange-700" : "bg-green-50 border-green-200 text-green-700"}`}
+                    exit={{ opacity: 0, y: -8, height: 0 }}
+                    className={`rounded-xl border px-3 py-2 text-center text-sm font-semibold ${estiloAviso[aviso.tipo]}`}
                   >
-                    {mensagemSucesso}
+                    {aviso.texto}
                   </motion.div>
                 )}
               </AnimatePresence>
 
-              <div className="space-y-6">
-                {valorPorJogador > 0 && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="bg-gray-50 p-4 rounded-xl border border-gray-100 space-y-3"
-                  >
-                    <h3 className="font-bold text-gray-700 text-sm uppercase tracking-wide">
-                      Resumo Financeiro
-                    </h3>
-                    <div className="grid grid-cols-2 gap-2 text-sm">
-                      <div className="bg-white p-2 rounded-lg shadow-sm">
-                        <p className="text-gray-500 text-xs">Esperado</p>
-                        <p className="font-bold text-pelada-blue">R$ {totalEsperado.toFixed(2)}</p>
-                      </div>
-                      <div className="bg-white p-2 rounded-lg shadow-sm">
-                        <p className="text-gray-500 text-xs">Arrecadado</p>
-                        <p className="font-bold text-green-600">R$ {totalArrecadado.toFixed(2)}</p>
-                      </div>
-                    </div>
-                    {faltaArrecadar > 0 && (
-                      <motion.p
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        className="text-xs text-red-500 text-center font-medium"
-                      >
-                        Faltam R$ {faltaArrecadar.toFixed(2)} para fechar a conta!
-                      </motion.p>
-                    )}
-                  </motion.div>
-                )}
+              {live.erro && (
+                <div className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-center text-sm font-semibold text-rose-700">
+                  {live.erro}
+                </div>
+              )}
 
-                {pelada && (
-                  <>
-                    {!passouLimite && (
+              {live.carregando && !pelada ? (
+                <div className="space-y-3">
+                  {[0, 1, 2, 3].map((item) => (
+                    <div
+                      key={`sk-${item}`}
+                      className="h-14 animate-pulse rounded-xl bg-slate-100"
+                    />
+                  ))}
+                </div>
+              ) : (
+                <>
+                  {(pelada?.valor_por_jogador ?? 0) > 0 && (
+                    <section className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                      <h3 className="mb-2 text-[11px] font-black uppercase tracking-widest text-slate-500">
+                        Resumo financeiro
+                      </h3>
+                      <div className="grid grid-cols-3 gap-2 text-center">
+                        <div className="rounded-lg bg-white p-2 shadow-sm">
+                          <p className="text-[10px] text-slate-500">Esperado</p>
+                          <p className="text-sm font-bold text-blue-800">
+                            R$ {financeiro.esperado.toFixed(2)}
+                          </p>
+                        </div>
+                        <div className="rounded-lg bg-white p-2 shadow-sm">
+                          <p className="text-[10px] text-slate-500">Arrecadado</p>
+                          <p className="text-sm font-bold text-emerald-600">
+                            R$ {financeiro.arrecadado.toFixed(2)}
+                          </p>
+                        </div>
+                        <div className="rounded-lg bg-white p-2 shadow-sm">
+                          <p className="text-[10px] text-slate-500">Falta</p>
+                          <p className="text-sm font-bold text-rose-600">
+                            R$ {financeiro.falta.toFixed(2)}
+                          </p>
+                        </div>
+                      </div>
+                    </section>
+                  )}
+
+                  {live.congelada && live.listasOficiais && pelada ? (
+                    <ListaOficial
+                      listas={live.listasOficiais}
+                      vagasGoleiros={live.snapshot?.vagas_goleiros ?? pelada.vagas_goleiros}
+                      vagasLinha={live.snapshot?.vagas_linha ?? pelada.vagas_linha}
+                      congeladaEm={pelada.lista_congelada_em}
+                      persisted={Boolean(live.snapshot)}
+                    />
+                  ) : (
+                    pelada && (
                       <PeladaListas
-                        peladaId={peladaId}
+                        listas={live.listas}
                         vagasGoleiros={pelada.vagas_goleiros}
                         vagasLinha={pelada.vagas_linha}
-                        dataHora={pelada.data_hora}
+                        meuUsuarioId={live.eu?.id ?? null}
                       />
-                    )}
-                    <ListaOficial
-                      peladaId={peladaId}
-                      vagasGoleiros={pelada.vagas_goleiros}
-                      vagasLinha={pelada.vagas_linha}
-                      dataHora={pelada.data_hora}
-                    />
-                  </>
-                )}
-
-                <div className="space-y-2">
-                  {!passouLimite && (
-                    <motion.button
-                      type="button"
-                      onClick={handleConfirmar}
-                      disabled={confirming}
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.98 }}
-                      className={`w-full font-bold py-3 rounded-lg shadow-md disabled:opacity-50 flex justify-center items-center gap-2 text-sm ${jaConfirmou ? "bg-red-100 text-red-700 hover:bg-red-200" : "bg-pelada-yellow text-pelada-blue hover:bg-yellow-400"}`}
-                    >
-                      {confirming ? (
-                        <motion.div
-                          animate={{ rotate: 360 }}
-                          transition={{ repeat: Infinity, duration: 1 }}
-                          className="w-4 h-4 border-2 border-current border-t-transparent rounded-full"
-                        />
-                      ) : jaConfirmou ? (
-                        "Cancelar Presença"
-                      ) : (
-                        "Confirmar Presença"
-                      )}
-                    </motion.button>
+                    )
                   )}
 
-                  {passouLimite && (
-                    <div className="bg-orange-50 border border-orange-200 text-orange-700 text-xs font-medium p-3 rounded-lg text-center flex items-center justify-center gap-2">
-                      <span>⏰</span>
-                      <span>O horário limite já passou. A lista oficial está congelada.</span>
-                    </div>
-                  )}
-
-                  {!passouLimite && ehAdmin && !jaConfirmou && !jaConfirmouAusencia && (
-                    <motion.button
-                      type="button"
-                      onClick={handleConfirmarAusencia}
-                      disabled={confirming}
-                      initial={{ opacity: 0, y: -5 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.98 }}
-                      className="w-full bg-gray-100 text-gray-700 font-bold py-2 rounded-lg shadow-sm hover:bg-gray-200 disabled:opacity-50 flex justify-center items-center gap-2 text-xs"
-                    >
-                      {confirming ? "..." : "Confirmar Ausência (Mensalista)"}
-                    </motion.button>
-                  )}
-
-                  {jaConfirmouAusencia && !passouLimite && (
-                    <p className="text-xs text-center text-gray-500 italic">
-                      Você confirmou sua ausência.
-                    </p>
-                  )}
-
-                  {!passouLimite && (
-                    <motion.button
-                      type="button"
-                      onClick={handleDividirTimes}
-                      disabled={dividindo || totalConfirmados < 2}
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.98 }}
-                      className="w-full bg-pelada-blue text-white font-bold py-3 rounded-lg shadow-md disabled:opacity-50 flex justify-center items-center gap-2 text-sm"
-                    >
-                      {dividindo ? (
-                        <motion.div
-                          animate={{ rotate: 360 }}
-                          transition={{ repeat: Infinity, duration: 1 }}
-                          className="w-4 h-4 border-2 border-white border-t-transparent rounded-full"
-                        />
-                      ) : (
-                        "Dividir Times"
-                      )}
-                    </motion.button>
-                  )}
-
-                  {ehAdmin && (
-                    <>
+                  <section className="space-y-2">
+                    {podeResponder && meuStatus !== "presenca" && (
                       <motion.button
                         type="button"
-                        onClick={() => {
-                          if (window.confirm("Tem certeza que deseja excluir esta pelada?"))
-                            handleExcluirPelada();
-                        }}
-                        whileHover={{ scale: 1.02 }}
                         whileTap={{ scale: 0.98 }}
-                        className="w-full bg-red-100 text-red-700 font-bold py-2 rounded-lg shadow-sm hover:bg-red-200 flex justify-center items-center gap-2 text-xs"
+                        disabled={live.salvando}
+                        onClick={() => void executar(live.confirmarPresenca)}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 py-3 text-sm font-extrabold text-blue-950 shadow-md transition-colors hover:bg-amber-300 disabled:opacity-60"
                       >
-                        🗑️ Excluir Esta Pelada
+                        {live.salvando ? "salvando…" : "Confirmar presença"}
                       </motion.button>
-                      {pelada?.grupo_recorrentencia_id && (
-                        <motion.button
-                          type="button"
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                `ATENÇÃO: Excluir TODAS as peladas da série "${formatarRecorrencia(pelada.recorrencia)}"?`,
-                              )
-                            )
-                              handleExcluirSerieCompleta();
-                          }}
-                          whileHover={{ scale: 1.02 }}
-                          whileTap={{ scale: 0.98 }}
-                          className="w-full bg-red-600 text-white font-bold py-2 rounded-lg shadow-sm hover:bg-red-700 flex justify-center items-center gap-2 text-xs"
-                        >
-                          🗑️ Excluir Série Completa
-                        </motion.button>
+                    )}
+
+                    {podeResponder && meuStatus === "presenca" && (
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.98 }}
+                        disabled={live.salvando}
+                        onClick={() => void executar(live.cancelarPresenca)}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-300 bg-rose-50 py-3 text-sm font-extrabold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60"
+                      >
+                        {live.salvando ? "salvando…" : "Cancelar presença"}
+                      </motion.button>
+                    )}
+
+                    {podeResponder && live.eu?.ehMensalista && meuStatus !== "ausencia" && (
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.98 }}
+                        disabled={live.salvando}
+                        onClick={() => void executar(live.confirmarAusencia)}
+                        className="w-full rounded-xl bg-slate-100 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-200 disabled:opacity-60"
+                      >
+                        Confirmar ausência (mensalista)
+                      </motion.button>
+                    )}
+
+                    {meuStatus === "ausencia" && !live.congelada && (
+                      <p className="text-center text-xs italic text-slate-500">
+                        Você registrou ausência nesta partida.
+                      </p>
+                    )}
+
+                    {live.congelada && (
+                      <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
+                        O prazo de confirmação encerrou. A lista oficial está fechada e não aceita
+                        mais alterações.
+                      </p>
+                    )}
+
+                    {!live.congelada && (
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.98 }}
+                        disabled={sorteando || live.listas.titulares.length < 2}
+                        onClick={dividir}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-800 py-3 text-sm font-extrabold text-white shadow-md transition-colors hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        {sorteando ? (
+                          <motion.span
+                            animate={{ rotate: 360 }}
+                            transition={{
+                              repeat: Number.POSITIVE_INFINITY,
+                              duration: 1,
+                              ease: "linear",
+                            }}
+                            className="h-4 w-4 rounded-full border-2 border-white border-t-transparent"
+                          />
+                        ) : (
+                          `Dividir em ${pelada?.quantidade_times ?? 2} times`
+                        )}
+                      </motion.button>
+                    )}
+                  </section>
+
+                  <AnimatePresence>
+                    {times.length > 0 && (
+                      <motion.section
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: "auto" }}
+                        exit={{ opacity: 0, height: 0 }}
+                        className="grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-2"
+                      >
+                        {times.map((time) => (
+                          <div
+                            key={time.rotulo}
+                            className="rounded-xl border border-slate-200 bg-slate-50 p-3"
+                          >
+                            <h4 className="mb-2 text-sm font-black text-blue-800">{time.rotulo}</h4>
+                            {time.goleiros.map((jogador) => (
+                              <div
+                                key={`g-${time.rotulo}-${jogador.id}`}
+                                className="mb-1 flex items-center gap-2 rounded-lg bg-sky-100 px-2 py-1"
+                              >
+                                <span className="text-xs">🧤</span>
+                                <span className="flex-1 truncate text-sm font-semibold capitalize text-sky-900">
+                                  {jogador.nome}
+                                </span>
+                                <span
+                                  className={`rounded-full px-1.5 text-[10px] font-black ${classeCategoria(jogador.categoria)}`}
+                                >
+                                  {siglaCategoria(jogador.categoria)}
+                                </span>
+                              </div>
+                            ))}
+                            {time.linha.map((jogador) => (
+                              <div
+                                key={`l-${time.rotulo}-${jogador.id}`}
+                                className="mb-1 flex items-center gap-2 rounded-lg bg-white px-2 py-1"
+                              >
+                                <span className="flex-1 truncate text-sm capitalize text-slate-700">
+                                  {jogador.nome}
+                                </span>
+                                <span
+                                  className={`rounded-full px-1.5 text-[10px] font-black ${classeCategoria(jogador.categoria)}`}
+                                >
+                                  {siglaCategoria(jogador.categoria)}
+                                </span>
+                              </div>
+                            ))}
+                            <p className="mt-1 text-[10px] text-slate-500">
+                              {time.goleiros.length + time.linha.length} jogadores
+                            </p>
+                          </div>
+                        ))}
+                      </motion.section>
+                    )}
+                  </AnimatePresence>
+
+                  {live.eu?.ehAdmin && (
+                    <section className="space-y-2 border-t border-slate-200 pt-4">
+                      {confirmandoExclusao ? (
+                        <div className="rounded-xl border border-rose-300 bg-rose-50 p-3">
+                          <p className="mb-2 text-xs font-bold text-rose-800">
+                            {confirmandoExclusao === "serie"
+                              ? "Excluir TODAS as partidas desta série? Não é possível desfazer."
+                              : "Excluir esta partida? Não é possível desfazer."}
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void excluir()}
+                              className="flex-1 rounded-lg bg-rose-600 py-2 text-xs font-bold text-white transition-colors hover:bg-rose-700"
+                            >
+                              Sim, excluir
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmandoExclusao(null)}
+                              className="flex-1 rounded-lg bg-white py-2 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-100"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmandoExclusao("pelada")}
+                            className="w-full rounded-xl border border-rose-200 bg-rose-50 py-2 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100"
+                          >
+                            🗑️ Excluir esta pelada
+                          </button>
+                          {pelada?.grupo_recurrencia_id && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmandoExclusao("serie")}
+                              className="w-full rounded-xl bg-rose-600 py-2 text-xs font-bold text-white transition-colors hover:bg-rose-700"
+                            >
+                              🗑️ Excluir série completa
+                            </button>
+                          )}
+                        </>
                       )}
-                    </>
+                    </section>
                   )}
-                </div>
 
-                <AnimatePresence>
-                  {(timeA.length > 0 || timeB.length > 0) && (
-                    <motion.div
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: "auto" }}
-                      exit={{ opacity: 0, height: 0 }}
-                      className="space-y-4 pt-4 border-t border-gray-200"
-                    >
-                      <div>
-                        <h4 className="font-bold text-pelada-blue mb-2">Time A</h4>
-                        <div className="space-y-1">
-                          {timeA.map((j, i) => (
-                            <motion.div
-                              key={j.id}
-                              initial={{ opacity: 0, x: -20 }}
-                              animate={{ opacity: 1, x: 0 }}
-                              transition={{ delay: i * 0.1 }}
-                              className="bg-blue-50 p-2 rounded text-sm capitalize"
-                            >
-                              {j.nome}
-                            </motion.div>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div>
-                        <h4 className="font-bold text-red-600 mb-2">Time B</h4>
-                        <div className="space-y-1">
-                          {timeB.map((j, i) => (
-                            <motion.div
-                              key={j.id}
-                              initial={{ opacity: 0, x: 20 }}
-                              animate={{ opacity: 1, x: 0 }}
-                              transition={{ delay: i * 0.1 }}
-                              className="bg-red-50 p-2 rounded text-sm capitalize"
-                            >
-                              {j.nome}
-                            </motion.div>
-                          ))}
-                        </div>
-                      </div>
-                    </motion.div>
+                  {live.eu?.ehAdmin && financeiro.presentes.length > 0 && (
+                    <section className="space-y-1.5 border-t border-slate-200 pt-4">
+                      <h3 className="text-[11px] font-black uppercase tracking-widest text-slate-500">
+                        Pagamentos
+                      </h3>
+                      {financeiro.presentes.map((jogador: JogadorRegistro) => (
+                        <button
+                          key={`pg-${jogador.id}`}
+                          type="button"
+                          onClick={() => void executar(() => live.alternarPagamento(jogador))}
+                          className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                            jogador.pagou
+                              ? "border-emerald-300 bg-emerald-50"
+                              : "border-slate-200 bg-white hover:bg-slate-50"
+                          }`}
+                        >
+                          <span className="flex-1 truncate text-sm capitalize text-slate-700">
+                            {jogador.nome}
+                          </span>
+                          <span
+                            className={`text-[11px] font-bold ${jogador.pagou ? "text-emerald-600" : "text-slate-400"}`}
+                          >
+                            {jogador.pagou ? "pago ✓" : "marcar pago"}
+                          </span>
+                        </button>
+                      ))}
+                    </section>
                   )}
-                </AnimatePresence>
-              </div>
+
+                  {live.sincronizadoEm && (
+                    <p className="text-center font-mono text-[10px] text-slate-400">
+                      sincronizado {new Date(live.sincronizadoEm).toLocaleTimeString("pt-BR")}
+                    </p>
+                  )}
+                </>
+              )}
             </div>
           </motion.div>
         </motion.div>
