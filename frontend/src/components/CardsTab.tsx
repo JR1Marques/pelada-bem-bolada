@@ -1,5 +1,6 @@
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useState } from "react";
+import { carregarNomes } from "../lib/nomes";
 import { type Categoria, classeCategoria, rotuloCategoria } from "../lib/pelada";
 import { supabase } from "../lib/supabase";
 
@@ -7,16 +8,6 @@ interface MembroRow {
   usuario_id: string;
   categoria: string | null;
   papel: string | null;
-}
-
-interface PerfilRow {
-  usuario_id: string;
-  posicao: string | null;
-}
-
-interface NomeRow {
-  usuario_id: string;
-  nome: string | null;
 }
 
 interface AvaliacaoRow {
@@ -49,6 +40,9 @@ export const CardsTab = () => {
   const [ehAdmin, setEhAdmin] = useState(false);
   const [salvando, setSalvando] = useState<string | null>(null);
   const [erro, setErro] = useState("");
+  const [editando, setEditando] = useState(false);
+  const [rascunho, setRascunho] = useState("");
+  const [aviso, setAviso] = useState("");
 
   const carregar = useCallback(async () => {
     const { data: authData } = await supabase.auth.getUser();
@@ -86,31 +80,19 @@ export const CardsTab = () => {
       setEhAdmin(meu?.papel === "admin" || meu?.papel === "co-admin");
     }
 
-    const ids = lista.map((item) => item.usuario_id);
-
-    const [perfisResp, nomesResp, avaliacoesResp] = await Promise.all([
-      supabase.from("perfis").select("usuario_id, posicao").in("usuario_id", ids),
-      supabase.from("jogadores_peladas").select("usuario_id, nome").in("usuario_id", ids),
+    const [nomes, avaliacoesResp] = await Promise.all([
+      carregarNomes(grupo.id),
       supabase
         .from("avaliacoes")
         .select("avaliador_id, avaliado_id, estrelas")
         .eq("grupo_id", grupo.id),
     ]);
 
-    const posicoes: Record<string, string> = {};
-    for (const perfil of (perfisResp.data ?? []) as PerfilRow[]) {
-      if (perfil.posicao) posicoes[perfil.usuario_id] = perfil.posicao;
-    }
-
-    const nomes: Record<string, string> = {};
-    for (const registro of (nomesResp.data ?? []) as NomeRow[]) {
-      if (registro.nome && !nomes[registro.usuario_id]) nomes[registro.usuario_id] = registro.nome;
-    }
-
     const avaliacoes = (avaliacoesResp.data ?? []) as AvaliacaoRow[];
 
     const cards: MembroCard[] = lista.map((item) => {
-      const notas = avaliacoes.filter((avaliacao) => avaliadoValido(avaliacao, item.usuario_id));
+      const resolvido = nomes.get(item.usuario_id);
+      const notas = avaliacoes.filter((avaliacao) => avalicaoDe(avaliacao, item.usuario_id));
       const soma = notas.reduce((total, avaliacao) => total + (avaliacao.estrelas ?? 0), 0);
       const minha = user
         ? notas.find((avaliacao) => avaliacao.avaliador_id === user.id)?.estrelas
@@ -118,8 +100,8 @@ export const CardsTab = () => {
 
       return {
         usuario_id: item.usuario_id,
-        nome: nomes[item.usuario_id] || "Jogador",
-        posicao: posicoes[item.usuario_id] || "Curinga",
+        nome: resolvido?.nome || "Jogador",
+        posicao: resolvido?.posicao || "Curinga",
         categoria: categoriaDe(item.categoria),
         papel: item.papel ?? "membro",
         media: notas.length > 0 ? soma / notas.length : 0,
@@ -128,7 +110,7 @@ export const CardsTab = () => {
       };
     });
 
-    cards.sort((a, b) => b.media - a.media || a.nome.localeCompare(b.nome));
+    cards.sort((a, b) => b.media - a.media || a.nome.localeCompare(b.nome, "pt-BR"));
 
     setMembros(cards);
     setErro("");
@@ -138,6 +120,55 @@ export const CardsTab = () => {
   useEffect(() => {
     void carregar();
   }, [carregar]);
+
+  useEffect(() => {
+    if (!aviso) return;
+    const timer = window.setTimeout(() => setAviso(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [aviso]);
+
+  const meuCard = membros.find((item) => item.usuario_id === currentUserId) ?? null;
+
+  function abrirEdicao() {
+    setRascunho(meuCard?.nome ?? "");
+    setEditando(true);
+    setErro("");
+  }
+
+  async function salvarApelido() {
+    const novo = rascunho.trim();
+    if (novo.length < 2) {
+      setErro("O apelido precisa de pelo menos 2 caracteres.");
+      return;
+    }
+    if (!currentUserId) return;
+
+    setSalvando(currentUserId);
+
+    const { error: erroPerfil } = await supabase
+      .from("perfis")
+      .update({ apelido: novo })
+      .eq("usuario_id", currentUserId);
+
+    if (erroPerfil) {
+      setSalvando(null);
+      setErro("Não foi possível salvar o apelido.");
+      return;
+    }
+
+    await supabase.auth.updateUser({
+      data: { nickname: novo, position: meuCard?.posicao ?? "Curinga" },
+    });
+
+    setMembros((prev) =>
+      prev.map((item) => (item.usuario_id === currentUserId ? { ...item, nome: novo } : item)),
+    );
+
+    await carregar();
+    setSalvando(null);
+    setEditando(false);
+    setAviso("Apelido atualizado ✓");
+  }
 
   async function avaliar(alvo: MembroCard, estrelas: number) {
     if (!grupoId || !currentUserId) return;
@@ -191,18 +222,83 @@ export const CardsTab = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <h2 className="text-xs font-black uppercase tracking-widest text-slate-500">
           Cards da galera
         </h2>
-        <button
-          type="button"
-          onClick={() => void carregar()}
-          className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-200"
-        >
-          ⟳ atualizar
-        </button>
+        <div className="flex gap-1.5">
+          {meuCard && !editando && (
+            <button
+              type="button"
+              onClick={abrirEdicao}
+              className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 transition-colors hover:bg-amber-200"
+            >
+              ✏️ Meu apelido
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void carregar()}
+            className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-200"
+          >
+            ⟳ atualizar
+          </button>
+        </div>
       </div>
+
+      <AnimatePresence>
+        {editando && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden"
+          >
+            <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-3">
+              <label
+                htmlFor="meu-apelido"
+                className="mb-1 block text-[11px] font-black uppercase tracking-widest text-amber-700"
+              >
+                Como a galera te chama
+              </label>
+              <input
+                id="meu-apelido"
+                value={rascunho}
+                maxLength={40}
+                placeholder="Ex: Zé da Zaga"
+                onChange={(evento) => setRascunho(evento.target.value)}
+                className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-amber-400"
+              />
+              <p className="mt-1 text-[10px] text-amber-700">
+                Este nome aparece nos cards, na lista de confirmação e nos times sorteados.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  disabled={salvando === currentUserId}
+                  onClick={() => void salvarApelido()}
+                  className="flex-1 rounded-lg bg-amber-500 py-2 text-xs font-black text-white transition-colors hover:bg-amber-600 disabled:opacity-60"
+                >
+                  {salvando === currentUserId ? "salvando…" : "Salvar apelido"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditando(false)}
+                  className="flex-1 rounded-lg bg-white py-2 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-100"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {aviso && (
+        <p className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-center text-xs font-semibold text-emerald-700">
+          {aviso}
+        </p>
+      )}
 
       {erro && (
         <p className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-center text-xs font-semibold text-rose-700">
@@ -212,8 +308,8 @@ export const CardsTab = () => {
 
       {carregando ? (
         <div className="space-y-3">
-          {[0, 1, 2].map((item) => (
-            <div key={`sk-${item}`} className="h-24 animate-pulse rounded-2xl bg-slate-100" />
+          {["a", "b", "c"].map((chave) => (
+            <div key={`sk-${chave}`} className="h-24 animate-pulse rounded-2xl bg-slate-100" />
           ))}
         </div>
       ) : membros.length === 0 ? (
@@ -234,9 +330,15 @@ export const CardsTab = () => {
               className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
               <div className="flex items-start gap-3">
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black ${classeCategoria(membro.categoria)}`}
+                >
+                  {membro.nome.slice(0, 2).toUpperCase()}
+                </span>
+
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <h3 className="truncate text-base font-bold capitalize text-slate-800">
+                    <h3 className="min-w-0 truncate text-base font-bold capitalize text-slate-800">
                       {membro.nome}
                     </h3>
                     {souEu && (
@@ -273,7 +375,7 @@ export const CardsTab = () => {
                   </select>
                 ) : (
                   <span
-                    className={`rounded-full px-2 py-1 text-[10px] font-black ${classeCategoria(membro.categoria)}`}
+                    className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-black ${classeCategoria(membro.categoria)}`}
                   >
                     {rotuloCategoria(membro.categoria)}
                   </span>
@@ -314,6 +416,6 @@ export const CardsTab = () => {
   );
 };
 
-function avaliadoValido(avaliacao: AvaliacaoRow, usuarioId: string): boolean {
+function avalicaoDe(avaliacao: AvaliacaoRow, usuarioId: string): boolean {
   return avaliacao.avaliado_id === usuarioId;
 }
