@@ -1,228 +1,319 @@
 import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { type Categoria, classeCategoria, rotuloCategoria } from "../lib/pelada";
 import { supabase } from "../lib/supabase";
 
-interface Membro {
+interface MembroRow {
+  usuario_id: string;
+  categoria: string | null;
+  papel: string | null;
+}
+
+interface PerfilRow {
+  usuario_id: string;
+  posicao: string | null;
+}
+
+interface NomeRow {
+  usuario_id: string;
+  nome: string | null;
+}
+
+interface AvaliacaoRow {
+  avaliador_id: string;
+  avaliado_id: string;
+  estrelas: number | null;
+}
+
+interface MembroCard {
   usuario_id: string;
   nome: string;
   posicao: string;
-  media_estrelas: number;
-  categoria: string;
+  categoria: Categoria;
   papel: string;
+  media: number;
+  votos: number;
+  minhaNota: number;
+}
+
+function categoriaDe(valor: string | null): Categoria {
+  if (valor === "mensalista" || valor === "premium") return valor;
+  return "comum";
 }
 
 export const CardsTab = () => {
-  const [membros, setMembros] = useState<Membro[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [membros, setMembros] = useState<MembroCard[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [grupoId, setGrupoId] = useState<string | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [ehAdmin, setEhAdmin] = useState(false);
-  const [avaliando, setAvaliando] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState<string | null>(null);
+  const [erro, setErro] = useState("");
 
-  useEffect(() => {
-    const loadData = async () => {
-      setLoading(true);
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      setCurrentUserId(user?.id || null);
+  const carregar = useCallback(async () => {
+    const { data: authData } = await supabase.auth.getUser();
+    const user = authData.user;
+    setCurrentUserId(user?.id ?? null);
 
-      const { data: grupo } = await supabase.from("grupos").select("id").limit(1).single();
+    const { data: grupoRow } = await supabase.from("grupos").select("id").limit(1).single();
+    const grupo = grupoRow as { id: string } | null;
 
-      if (grupo && user) {
-        // Verifica se é admin
-        const { data: meuMembro } = await supabase
-          .from("membros_grupo")
-          .select("papel")
-          .eq("grupo_id", grupo.id)
-          .eq("usuario_id", user.id)
-          .single();
+    if (!grupo) {
+      setErro("Nenhum grupo encontrado.");
+      setMembros([]);
+      setCarregando(false);
+      return;
+    }
 
-        setEhAdmin(meuMembro?.papel === "admin" || meuMembro?.papel === "co-admin");
+    setGrupoId(grupo.id);
 
-        // Busca membros
-        const { data: membrosSimples } = await supabase
-          .from("membros_grupo")
-          .select("usuario_id, categoria, papel")
-          .eq("grupo_id", grupo.id)
-          .eq("status", "aprovado");
+    const { data: membroRows } = await supabase
+      .from("membros_grupo")
+      .select("usuario_id, categoria, papel")
+      .eq("grupo_id", grupo.id)
+      .eq("status", "aprovado");
 
-        if (membrosSimples) {
-          const membrosComDetalhes: Membro[] = [];
+    const lista = (membroRows ?? []) as MembroRow[];
 
-          for (const m of membrosSimples) {
-            const { data: jogadorData } = await supabase
-              .from("jogadores_peladas")
-              .select("nome")
-              .eq("usuario_id", m.usuario_id)
-              .limit(1)
-              .single();
-            const nome = jogadorData?.nome || "Jogador";
+    if (lista.length === 0) {
+      setMembros([]);
+      setCarregando(false);
+      return;
+    }
 
-            const { data: avaliacoes } = await supabase
-              .from("avaliacoes")
-              .select("estrelas")
-              .eq("avaliado_id", m.usuario_id)
-              .eq("grupo_id", grupo.id);
-            const total =
-              avaliacoes?.reduce(
-                (acc: number, curr: { estrelas: number }) => acc + curr.estrelas,
-                0,
-              ) || 0;
-            const count = avaliacoes?.length || 0;
-            const media = count > 0 ? total / count : 0;
+    if (user) {
+      const meu = lista.find((item) => item.usuario_id === user.id);
+      setEhAdmin(meu?.papel === "admin" || meu?.papel === "co-admin");
+    }
 
-            membrosComDetalhes.push({
-              usuario_id: m.usuario_id,
-              nome,
-              posicao: "Curinga",
-              media_estrelas: media,
-              categoria: m.categoria || "comum",
-              papel: m.papel || "membro",
-            });
-          }
-          setMembros(membrosComDetalhes);
-        }
-      }
-      setLoading(false);
-    };
-    loadData();
+    const ids = lista.map((item) => item.usuario_id);
+
+    const [perfisResp, nomesResp, avaliacoesResp] = await Promise.all([
+      supabase.from("perfis").select("usuario_id, posicao").in("usuario_id", ids),
+      supabase.from("jogadores_peladas").select("usuario_id, nome").in("usuario_id", ids),
+      supabase
+        .from("avaliacoes")
+        .select("avaliador_id, avaliado_id, estrelas")
+        .eq("grupo_id", grupo.id),
+    ]);
+
+    const posicoes: Record<string, string> = {};
+    for (const perfil of (perfisResp.data ?? []) as PerfilRow[]) {
+      if (perfil.posicao) posicoes[perfil.usuario_id] = perfil.posicao;
+    }
+
+    const nomes: Record<string, string> = {};
+    for (const registro of (nomesResp.data ?? []) as NomeRow[]) {
+      if (registro.nome && !nomes[registro.usuario_id]) nomes[registro.usuario_id] = registro.nome;
+    }
+
+    const avaliacoes = (avaliacoesResp.data ?? []) as AvaliacaoRow[];
+
+    const cards: MembroCard[] = lista.map((item) => {
+      const notas = avaliacoes.filter((avaliacao) => avaliadoValido(avaliacao, item.usuario_id));
+      const soma = notas.reduce((total, avaliacao) => total + (avaliacao.estrelas ?? 0), 0);
+      const minha = user
+        ? notas.find((avaliacao) => avaliacao.avaliador_id === user.id)?.estrelas
+        : undefined;
+
+      return {
+        usuario_id: item.usuario_id,
+        nome: nomes[item.usuario_id] || "Jogador",
+        posicao: posicoes[item.usuario_id] || "Curinga",
+        categoria: categoriaDe(item.categoria),
+        papel: item.papel ?? "membro",
+        media: notas.length > 0 ? soma / notas.length : 0,
+        votos: notas.length,
+        minhaNota: minha ?? 0,
+      };
+    });
+
+    cards.sort((a, b) => b.media - a.media || a.nome.localeCompare(b.nome));
+
+    setMembros(cards);
+    setErro("");
+    setCarregando(false);
   }, []);
 
-  const handleAvaliar = async (avaliadoId: string, estrelas: number) => {
-    if (!currentUserId) return;
-    setAvaliando(avaliadoId);
+  useEffect(() => {
+    void carregar();
+  }, [carregar]);
 
-    const { data: grupo } = await supabase.from("grupos").select("id").limit(1).single();
+  async function avaliar(alvo: MembroCard, estrelas: number) {
+    if (!grupoId || !currentUserId) return;
+    setSalvando(alvo.usuario_id);
 
-    await supabase.from("avaliacoes").upsert(
+    const { error } = await supabase.from("avaliacoes").upsert(
       {
         avaliador_id: currentUserId,
-        avaliado_id: avaliadoId,
-        grupo_id: grupo.id,
+        avaliado_id: alvo.usuario_id,
+        grupo_id: grupoId,
         estrelas,
       },
       { onConflict: "avaliador_id,avaliado_id,grupo_id" },
     );
 
-    const { data: avaliacoes } = await supabase
-      .from("avaliacoes")
-      .select("estrelas")
-      .eq("avaliado_id", avaliadoId)
-      .eq("grupo_id", grupo.id);
-    const total =
-      avaliacoes?.reduce((acc: number, curr: { estrelas: number }) => acc + curr.estrelas, 0) || 0;
-    const count = avaliacoes?.length || 0;
-    const novaMedia = count > 0 ? total / count : 0;
+    if (error) {
+      setErro("Não foi possível salvar sua avaliação.");
+      setSalvando(null);
+      return;
+    }
 
+    await carregar();
+    setSalvando(null);
+  }
+
+  async function mudarCategoria(alvo: MembroCard, categoria: Categoria) {
+    if (!grupoId) return;
+    setSalvando(alvo.usuario_id);
+
+    const anterior = membros;
     setMembros((prev) =>
-      prev.map((m) => (m.usuario_id === avaliadoId ? { ...m, media_estrelas: novaMedia } : m)),
+      prev.map((item) => (item.usuario_id === alvo.usuario_id ? { ...item, categoria } : item)),
     );
-    setAvaliando(null);
-  };
 
-  const handleMudarCategoria = async (usuarioId: string, novaCategoria: string) => {
-    const { data: grupo } = await supabase.from("grupos").select("id").limit(1).single();
-
-    await supabase
+    const { error } = await supabase
       .from("membros_grupo")
-      .update({ categoria: novaCategoria })
-      .eq("grupo_id", grupo.id)
-      .eq("usuario_id", usuarioId);
+      .update({ categoria })
+      .eq("grupo_id", grupoId)
+      .eq("usuario_id", alvo.usuario_id);
 
-    setMembros((prev) =>
-      prev.map((m) => (m.usuario_id === usuarioId ? { ...m, categoria: novaCategoria } : m)),
-    );
-  };
+    if (error) {
+      setMembros(anterior);
+      setErro("Não foi possível alterar a categoria.");
+      setSalvando(null);
+      return;
+    }
 
-  const formatarCategoria = (cat: string) => {
-    if (cat === "mensalista") return "Mensalista";
-    if (cat === "premium") return "Avulso Premium";
-    return "Avulso Comum";
-  };
+    await carregar();
+    setSalvando(null);
+  }
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-between items-center mb-4">
-        <h2 className="text-xl font-bold text-pelada-blue">Cards da Galera</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-xs font-black uppercase tracking-widest text-slate-500">
+          Cards da galera
+        </h2>
+        <button
+          type="button"
+          onClick={() => void carregar()}
+          className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-200"
+        >
+          ⟳ atualizar
+        </button>
       </div>
 
-      {loading ? (
+      {erro && (
+        <p className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-center text-xs font-semibold text-rose-700">
+          {erro}
+        </p>
+      )}
+
+      {carregando ? (
         <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-20 bg-gray-200 rounded-xl animate-pulse" />
+          {[0, 1, 2].map((item) => (
+            <div key={`sk-${item}`} className="h-24 animate-pulse rounded-2xl bg-slate-100" />
           ))}
         </div>
       ) : membros.length === 0 ? (
-        <p className="text-gray-500 text-center py-10">Nenhum membro no grupo ainda.</p>
+        <p className="rounded-2xl border border-dashed border-slate-300 py-10 text-center text-sm text-slate-500">
+          Nenhum membro aprovado no grupo ainda.
+        </p>
       ) : (
-        membros.map((membro) => (
-          <motion.div
-            key={membro.usuario_id}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex justify-between items-center"
-          >
-            <div className="flex-1">
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-gray-800 capitalize">{membro.nome}</h3>
-                {membro.papel === "admin" && (
-                  <span className="text-xs bg-pelada-yellow text-pelada-blue px-2 py-0.5 rounded-full font-bold">
-                    ADMIN
+        membros.map((membro) => {
+          const souEu = membro.usuario_id === currentUserId;
+          const ocupado = salvando === membro.usuario_id;
+
+          return (
+            <motion.div
+              key={membro.usuario_id}
+              layout
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+            >
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h3 className="truncate text-base font-bold capitalize text-slate-800">
+                      {membro.nome}
+                    </h3>
+                    {souEu && (
+                      <span className="rounded-full bg-slate-200 px-1.5 text-[10px] font-bold text-slate-600">
+                        você
+                      </span>
+                    )}
+                    {(membro.papel === "admin" || membro.papel === "co-admin") && (
+                      <span className="rounded-full bg-amber-400 px-1.5 text-[10px] font-black text-amber-950">
+                        ADMIN
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500">{membro.posicao}</p>
+                  <p className="mt-1 flex items-center gap-1 text-sm">
+                    <span className="text-amber-500">★</span>
+                    <strong className="text-slate-800">{membro.media.toFixed(1)}</strong>
+                    <span className="text-[11px] text-slate-400">({membro.votos})</span>
+                  </p>
+                </div>
+
+                {ehAdmin && !souEu ? (
+                  <select
+                    value={membro.categoria}
+                    disabled={ocupado}
+                    onChange={(evento) =>
+                      void mudarCategoria(membro, evento.target.value as Categoria)
+                    }
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-blue-700 disabled:opacity-60"
+                  >
+                    <option value="mensalista">Mensalista</option>
+                    <option value="premium">Avulso Premium</option>
+                    <option value="comum">Avulso Comum</option>
+                  </select>
+                ) : (
+                  <span
+                    className={`rounded-full px-2 py-1 text-[10px] font-black ${classeCategoria(membro.categoria)}`}
+                  >
+                    {rotuloCategoria(membro.categoria)}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-gray-500">{membro.posicao}</p>
-              <div className="flex items-center gap-1 mt-1">
-                <span className="text-yellow-500 text-sm">★</span>
-                <span className="text-sm font-semibold text-gray-700">
-                  {membro.media_estrelas.toFixed(1)}
-                </span>
-              </div>
-            </div>
 
-            <div className="flex flex-col items-end gap-2">
-              {ehAdmin && membro.usuario_id !== currentUserId && (
-                <select
-                  value={membro.categoria}
-                  onChange={(e) => handleMudarCategoria(membro.usuario_id, e.target.value)}
-                  className="text-xs border border-gray-300 rounded px-2 py-1 bg-white focus:ring-1 focus:ring-pelada-blue outline-none"
-                >
-                  <option value="mensalista">Mensalista</option>
-                  <option value="premium">Avulso Premium</option>
-                  <option value="comum">Avulso Comum</option>
-                </select>
-              )}
-              {!ehAdmin && (
-                <span className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded font-medium">
-                  {formatarCategoria(membro.categoria)}
-                </span>
-              )}
-
-              {membro.usuario_id !== currentUserId && (
-                <div className="flex gap-1">
+              {!souEu && (
+                <div className="mt-3 flex items-center gap-1 border-t border-slate-100 pt-3">
+                  <span className="mr-1 text-[10px] font-bold uppercase text-slate-400">
+                    sua nota
+                  </span>
                   {[1, 2, 3, 4, 5].map((estrela) => (
                     <motion.button
-                      key={estrela}
+                      key={`nota-${membro.usuario_id}-${estrela}`}
                       type="button"
-                      whileHover={{ scale: 1.2 }}
+                      whileHover={{ scale: 1.15 }}
                       whileTap={{ scale: 0.9 }}
-                      onClick={() => handleAvaliar(membro.usuario_id, estrela)}
-                      disabled={avaliando === membro.usuario_id}
-                      className={`text-xl transition-colors ${
-                        estrela <= Math.round(membro.media_estrelas)
-                          ? "text-yellow-400"
-                          : "text-gray-300"
+                      disabled={ocupado}
+                      onClick={() => void avaliar(membro, estrela)}
+                      aria-label={`Dar ${estrela} estrelas para ${membro.nome}`}
+                      className={`text-xl leading-none transition-colors disabled:opacity-50 ${
+                        estrela <= membro.minhaNota ? "text-amber-400" : "text-slate-300"
                       }`}
                     >
                       ★
                     </motion.button>
                   ))}
+                  {membro.minhaNota > 0 && (
+                    <span className="ml-auto text-[10px] font-bold text-emerald-600">salvo ✓</span>
+                  )}
                 </div>
               )}
-            </div>
-          </motion.div>
-        ))
+            </motion.div>
+          );
+        })
       )}
     </div>
   );
 };
+
+function avaliadoValido(avaliacao: AvaliacaoRow, usuarioId: string): boolean {
+  return avaliacao.avaliado_id === usuarioId;
+}

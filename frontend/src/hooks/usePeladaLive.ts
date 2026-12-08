@@ -113,7 +113,8 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     let grupoId = meta.grupo_id;
     if (!grupoId) {
       const { data: primeiroGrupo } = await supabase.from("grupos").select("id").limit(1).single();
-      grupoId = (primeiroGrupo as { id: string } | null)?.id ?? null;
+      const identificado = primeiroGrupo as { id: string } | null;
+      grupoId = identificado?.id ?? null;
     }
 
     const [jogadoresResp, membrosResp, grupoResp] = await Promise.all([
@@ -274,15 +275,19 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     congelandoRef.current = true;
     const alvo = pelada.id;
 
-    void supabase
-      .rpc("processar_lista_oficial", { p_pelada_id: alvo })
-      .then(({ error }) => {
+    const congelar = async () => {
+      try {
+        const { error } = await supabase.rpc("processar_lista_oficial", { p_pelada_id: alvo });
         if (error) congelouFalhouRef.current = true;
-        return recarregar();
-      })
-      .finally(() => {
+        await recarregar();
+      } catch {
+        congelouFalhouRef.current = true;
+      } finally {
         congelandoRef.current = false;
-      });
+      }
+    };
+
+    void congelar();
   }, [aberto, pelada, congelada, recarregar]);
 
   const baseListas: Listas = pelada
@@ -317,6 +322,10 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
         )
       : null;
 
+  function formatarLimite(dataHora: string): string {
+    return limiteDe(dataHora).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  }
+
   function bloqueado(): ResultadoAcao | null {
     if (!pelada) return { ok: false, mensagem: "Pelada não carregada.", tipo: "erro" };
     if (passouDoLimite(pelada.data_hora, Date.now())) {
@@ -328,10 +337,6 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
       };
     }
     return null;
-  }
-
-  function formatarLimite(dataHora: string): string {
-    return limiteDe(dataHora).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
   }
 
   async function confirmarPresenca(): Promise<ResultadoAcao> {
@@ -406,23 +411,24 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     const existente = jogadores.find((jogador) => jogador.usuario_id === eu.id);
     const carimbo = new Date().toISOString();
 
+    const otimista: JogadorRegistro = {
+      id: existente?.id ?? `tmp-${eu.id}`,
+      pelada_id: pelada.id,
+      usuario_id: eu.id,
+      nome: eu.nome,
+      posicao: eu.posicao,
+      categoria: eu.categoria,
+      status_confirmacao: "ausencia",
+      confirmou_em: carimbo,
+      pagou: existente?.pagou ?? false,
+    };
+
     setSalvando(true);
-    setJogadores((prev) => {
-      const otimista: JogadorRegistro = {
-        id: existente?.id ?? `tmp-${eu.id}`,
-        pelada_id: pelada.id,
-        usuario_id: eu.id,
-        nome: eu.nome,
-        posicao: eu.posicao,
-        categoria: eu.categoria,
-        status_confirmacao: "ausencia",
-        confirmou_em: carimbo,
-        pagou: existente?.pagou ?? false,
-      };
-      return existente
+    setJogadores((prev) =>
+      existente
         ? prev.map((jogador) => (jogador.usuario_id === eu.id ? otimista : jogador))
-        : [...prev, otimista];
-    });
+        : [...prev, otimista],
+    );
 
     const resposta = existente
       ? await supabase
@@ -485,14 +491,17 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     setJogadores((prev) =>
       prev.map((item) => (item.id === jogador.id ? { ...item, pagou: !item.pagou } : item)),
     );
+
     const { error } = await supabase
       .from("jogadores_peladas")
       .update({ pagou: !jogador.pagou })
       .eq("id", jogador.id);
+
     if (error) {
       setJogadores(anterior);
       return { ok: false, mensagem: "Não foi possível alterar o pagamento.", tipo: "erro" };
     }
+
     await recarregar();
     return {
       ok: true,
@@ -512,10 +521,12 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
   async function excluirSerie(): Promise<ResultadoAcao> {
     if (!pelada?.grupo_recurrencia_id)
       return { ok: false, mensagem: "Esta pelada não faz parte de uma série.", tipo: "erro" };
+
     const { error } = await supabase
       .from("peladas")
       .delete()
       .eq("grupo_recurrencia_id", pelada.grupo_recurrencia_id);
+
     if (error) return { ok: false, mensagem: "Sem permissão para excluir a série.", tipo: "erro" };
     return { ok: true, mensagem: "Série completa excluída.", tipo: "sucesso" };
   }

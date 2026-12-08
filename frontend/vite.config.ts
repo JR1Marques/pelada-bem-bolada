@@ -2,8 +2,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
-const commit = process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7);
-const buildId = commit ?? new Date().toISOString().slice(5, 16).replace("T", "-");
+const buildId = new Date().toISOString().slice(2, 16).replace(/[-:T]/g, "");
 
 export default defineConfig({
   define: {
