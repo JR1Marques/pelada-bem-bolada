@@ -42,6 +42,8 @@ export const TimesSorteados = ({
 }: TimesSorteadosProps) => {
   const maiorMedia = sorteio.times.reduce((maior, time) => Math.max(maior, time.mediaEstrelas), 0);
   const escala = maiorMedia > 0 ? maiorMedia : 5;
+  const escalados =
+    sorteio.goleiros.length + sorteio.times.reduce((soma, time) => soma + time.jogadores.length, 0);
 
   return (
     <motion.section
@@ -74,7 +76,7 @@ export const TimesSorteados = ({
               {titulo}
             </h3>
             <p className="text-[11px] text-slate-400">
-              sorteado {new Date(sorteio.geradoEm).toLocaleString("pt-BR")}
+              {escalados} escalados · sorteado {new Date(sorteio.geradoEm).toLocaleString("pt-BR")}
             </p>
           </div>
           <span
@@ -88,6 +90,24 @@ export const TimesSorteados = ({
             Δ {sorteio.equilibrio.toFixed(1)} ★
           </span>
         </header>
+
+        <div
+          className="mb-3 rounded-xl px-3 py-2"
+          style={{
+            background: "rgba(251,191,36,0.10)",
+            border: "1px solid rgba(251,191,36,0.34)",
+          }}
+        >
+          <p className="flex items-start gap-2 text-xs font-black leading-snug text-amber-200">
+            <span className="shrink-0" aria-hidden="true">
+              ⚠️
+            </span>
+            <span>
+              Só joga quem está nesta escalação. Não há banco nem revezamento — quem não aparece
+              aqui não participa.
+            </span>
+          </p>
+        </div>
 
         <div className="space-y-2.5">
           {sorteio.times.map((time, indice) => {

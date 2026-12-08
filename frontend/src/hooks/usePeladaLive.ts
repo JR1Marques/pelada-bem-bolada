@@ -336,6 +336,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
 
   const congelada = pelada ? passouDoLimite(pelada.data_hora, agora) : false;
   const travada = Boolean(pelada?.lista_travada);
+  const decidida = congelada || travada;
 
   useEffect(() => {
     if (!aberto || !pelada || !congelada) return;
@@ -377,7 +378,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
   }, [pelada, jogadores, membros, posicoes, congelada]);
 
   const listasOficiais = useMemo<Listas | null>(() => {
-    if (!pelada || !congelada) return null;
+    if (!pelada || !decidida) return null;
     return montarListas(
       snapshotOficial ? snapshotParaRegistros(snapshotOficial) : jogadores,
       membros,
@@ -386,7 +387,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
       snapshotOficial?.vagas_linha ?? pelada.vagas_linha,
       true,
     );
-  }, [pelada, congelada, snapshotOficial, jogadores, membros, posicoes]);
+  }, [pelada, decidida, snapshotOficial, jogadores, membros, posicoes]);
 
   const sorteio = useMemo<SorteioSnapshot | null>(
     () => (pelada ? restaurarSnapshot(pelada.times_sorteados) : null),
@@ -590,7 +591,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     setSalvando(false);
     return {
       ok: true,
-      mensagem: "Ausência registrada. O primeiro avulso da espera assumiu a vaga.",
+      mensagem: "Ausência registrada. O primeiro avulso da fila assumiu a vaga.",
       tipo: "sucesso",
     };
   }
@@ -741,6 +742,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     snapshot: snapshotOficial,
     sorteio,
     travada,
+    decidida,
     linhaCheia,
     linhaConfirmada,
     configuracoes,

@@ -134,7 +134,7 @@ export const PeladaDetailsModal = ({
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span
                   className={`rounded-full px-2 py-1 text-[11px] font-bold ${
-                    live.congelada || live.travada
+                    live.decidida
                       ? "bg-amber-400 text-amber-950"
                       : "bg-emerald-400 text-emerald-950"
                   }`}
@@ -228,13 +228,14 @@ export const PeladaDetailsModal = ({
                     </section>
                   )}
 
-                  {live.congelada && live.listasOficiais && pelada ? (
+                  {live.decidida && live.listasOficiais && pelada ? (
                     <ListaOficial
                       listas={live.listasOficiais}
                       vagasGoleiros={live.snapshot?.vagas_goleiros ?? pelada.vagas_goleiros}
                       vagasLinha={live.snapshot?.vagas_linha ?? pelada.vagas_linha}
                       congeladaEm={pelada.lista_congelada_em}
                       persisted={Boolean(live.snapshot)}
+                      motivo={live.congelada ? "prazo" : "completa"}
                     />
                   ) : (
                     pelada && (
@@ -295,14 +296,14 @@ export const PeladaDetailsModal = ({
                     {live.travada && !live.congelada && (
                       <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
                         Lista de linha completa ({live.linhaConfirmada}/{pelada?.vagas_linha ?? 0}).
-                        Edição bloqueada e times sorteados automaticamente.
+                        Edição bloqueada e times sorteados. Só joga quem está escalado.
                       </p>
                     )}
 
                     {live.congelada && (
                       <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
-                        O prazo de confirmação encerrou. A lista oficial está fechada e não aceita
-                        mais alterações.
+                        O prazo de confirmação encerrou. Só joga quem está na lista oficial — sem
+                        banco nem revezamento.
                       </p>
                     )}
 

@@ -67,7 +67,7 @@ export const ROTULO_TIPO: Record<TipoAviso, string> = {
 export const DESCRICAO_TIPO: Record<TipoAviso, string> = {
   vespera: "Avisa que a partida é amanhã",
   prazo: "Avisa que o limite está próximo",
-  times: "Divulga a lista completa e os times sorteados",
+  times: "Divulga somente quem está escalado",
   proxima: "Abre a lista da próxima partida da série",
 };
 
@@ -277,6 +277,7 @@ function mensagemVespera(item: AvisoItem, cfg: ConfigAvisos): string {
     corpo.push("");
     corpo.push("_Mensalista: sua vaga é garantida, mas confirme._");
     corpo.push("_Avulso: entre na fila — mensalista que falta libera vaga._");
+    corpo.push("_Só joga quem entrar na lista oficial. Não há banco nem revezamento._");
   }
 
   return rodape(corpo, cfg);
@@ -302,13 +303,13 @@ function mensagemPrazo(item: AvisoItem, cfg: ConfigAvisos): string {
   ];
 
   if (cfg.espera) {
-    corpo.push(`${cfg.emojis >= 2 ? "⏳ " : ""}Na espera: ${espera}`);
+    corpo.push(`${cfg.emojis >= 2 ? "⏳ " : ""}Na fila: ${espera}`);
     if (completa && item.listas.esperaLinha.length > 0) {
       const nomes = item.listas.esperaLinha
         .slice(0, 6)
         .map((jogador, posicao) => `${posicao + 1}. ${jogador.nome}`);
       corpo.push("");
-      corpo.push("_Fila de linha:_");
+      corpo.push("_Fila de linha (ainda não escalados):_");
       corpo.push(...nomes);
     }
   }
@@ -323,6 +324,7 @@ function mensagemPrazo(item: AvisoItem, cfg: ConfigAvisos): string {
     } else {
       corpo.push("Linha completa. Mensalista que não vai: confirme *ausência*.");
     }
+    corpo.push("_Quem não entrar na lista quando fechar não joga — sem banco nem revezamento._");
   }
 
   return rodape(corpo, cfg);
@@ -370,19 +372,21 @@ function mensagemTimes(item: AvisoItem, cfg: ConfigAvisos): string {
     }
   }
 
+  const escalados =
+    sorteio.goleiros.length + sorteio.times.reduce((soma, time) => soma + time.jogadores.length, 0);
+  const vagas = p.vagas_goleiros + p.vagas_linha;
+
+  corpo.push("");
+  corpo.push(`Escalados: *${escalados}/${vagas}*`);
+
   if (cfg.estrelas && completa) {
-    corpo.push("");
     corpo.push(`Equilíbrio: Δ ${sorteio.equilibrio.toFixed(1)} ★ entre os times`);
   }
 
-  const fora = [...item.listas.esperaGoleiros, ...item.listas.esperaLinha];
-  if (cfg.espera && fora.length > 0) {
-    corpo.push("");
-    corpo.push(`${cfg.emojis >= 3 ? "🚫 " : ""}*De fora* (${fora.length})`);
-    for (const jogador of fora.slice(0, completa ? 12 : 4)) {
-      corpo.push(`• ${jogador.nome}`);
-    }
-  }
+  corpo.push("");
+  corpo.push(
+    `${cfg.emojis >= 2 ? "⚠️ " : ""}*Só joga quem está na lista acima.* Não há banco nem revezamento.`,
+  );
 
   if (cfg.valores && p.valor_por_jogador > 0) {
     corpo.push("");
@@ -414,6 +418,7 @@ function mensagemProxima(item: AvisoItem, cfg: ConfigAvisos): string {
         ? "_Registre sua presença ou ausência no aplicativo._"
         : "_Quem confirma primeiro, entra primeiro. Bora!_",
     );
+    corpo.push("_Só joga quem entrar na lista oficial. Não há banco nem revezamento._");
   }
 
   return rodape(corpo, cfg);
