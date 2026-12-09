@@ -1,8 +1,10 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useState } from "react";
+import { carregarFotos, type FotoInfo } from "../lib/imagens";
 import { carregarNomes } from "../lib/nomes";
 import { type Categoria, classeCategoria, rotuloCategoria } from "../lib/pelada";
 import { supabase } from "../lib/supabase";
+import { Avatar, EditorFoto } from "./FotoPerfil";
 
 interface MembroRow {
   usuario_id: string;
@@ -25,11 +27,16 @@ interface MembroCard {
   media: number;
   votos: number;
   minhaNota: number;
+  foto: FotoInfo | null;
 }
 
 function categoriaDe(valor: string | null): Categoria {
   if (valor === "mensalista" || valor === "premium") return valor;
   return "comum";
+}
+
+function avalicaoDe(avaliacao: AvaliacaoRow, usuarioId: string): boolean {
+  return avaliacao.avaliado_id === usuarioId;
 }
 
 export const CardsTab = () => {
@@ -40,9 +47,10 @@ export const CardsTab = () => {
   const [ehAdmin, setEhAdmin] = useState(false);
   const [salvando, setSalvando] = useState<string | null>(null);
   const [erro, setErro] = useState("");
+  const [aviso, setAviso] = useState("");
   const [editando, setEditando] = useState(false);
   const [rascunho, setRascunho] = useState("");
-  const [aviso, setAviso] = useState("");
+  const [fotoAberta, setFotoAberta] = useState(false);
 
   const carregar = useCallback(async () => {
     const { data: authData } = await supabase.auth.getUser();
@@ -80,8 +88,10 @@ export const CardsTab = () => {
       setEhAdmin(meu?.papel === "admin" || meu?.papel === "co-admin");
     }
 
-    const [nomes, avaliacoesResp] = await Promise.all([
+    const ids = lista.map((item) => item.usuario_id);
+    const [nomes, fotos, avaliacoesResp] = await Promise.all([
       carregarNomes(grupo.id),
+      carregarFotos(ids),
       supabase
         .from("avaliacoes")
         .select("avaliador_id, avaliado_id, estrelas")
@@ -107,6 +117,7 @@ export const CardsTab = () => {
         media: notas.length > 0 ? soma / notas.length : 0,
         votos: notas.length,
         minhaNota: minha ?? 0,
+        foto: fotos.get(item.usuario_id) ?? null,
       };
     });
 
@@ -226,27 +237,50 @@ export const CardsTab = () => {
         <h2 className="text-xs font-black uppercase tracking-widest text-slate-500">
           Cards da galera
         </h2>
-        <div className="flex gap-1.5">
-          {meuCard && !editando && (
+        {meuCard && (
+          <div className="flex gap-1.5">
             <button
               type="button"
-              onClick={abrirEdicao}
-              className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 transition-colors hover:bg-amber-200"
+              onClick={() => setFotoAberta((valor) => !valor)}
+              className="rounded-full bg-blue-100 px-2.5 py-1 text-[11px] font-bold text-blue-800 transition-colors hover:bg-blue-200"
             >
-              ✏️ Meu apelido
+              📷 Minha foto
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void carregar()}
-            className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-200"
-          >
-            ⟳ atualizar
-          </button>
-        </div>
+            {!editando && (
+              <button
+                type="button"
+                onClick={abrirEdicao}
+                className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 transition-colors hover:bg-amber-200"
+              >
+                ✏️ Meu apelido
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <AnimatePresence>
+        {fotoAberta && meuCard && currentUserId && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden"
+          >
+            <div className="rounded-2xl border-2 border-blue-300 bg-blue-50 p-3">
+              <h3 className="mb-2 text-[11px] font-black uppercase tracking-widest text-blue-700">
+                Minha foto de perfil
+              </h3>
+              <EditorFoto
+                usuarioId={currentUserId}
+                foto={meuCard.foto}
+                nome={meuCard.nome}
+                onAtualizado={() => void carregar()}
+              />
+            </div>
+          </motion.div>
+        )}
+
         {editando && (
           <motion.div
             initial={{ opacity: 0, height: 0 }}
@@ -330,11 +364,12 @@ export const CardsTab = () => {
               className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
               <div className="flex items-start gap-3">
-                <span
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black ${classeCategoria(membro.categoria)}`}
-                >
-                  {membro.nome.slice(0, 2).toUpperCase()}
-                </span>
+                <Avatar
+                  foto={membro.foto}
+                  nome={membro.nome}
+                  tamanho={44}
+                  iniciaisClasse={classeCategoria(membro.categoria)}
+                />
 
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -415,7 +450,3 @@ export const CardsTab = () => {
     </div>
   );
 };
-
-function avalicaoDe(avaliacao: AvaliacaoRow, usuarioId: string): boolean {
-  return avaliacao.avaliado_id === usuarioId;
-}
