@@ -46,8 +46,8 @@ export const CardsTab = () => {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [ehAdmin, setEhAdmin] = useState(false);
   const [salvando, setSalvando] = useState<string | null>(null);
-  const [erro, setErro] = useState("");
-  const [aviso, setAviso] = useState("");
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [editando, setEditando] = useState(false);
   const [rascunho, setRascunho] = useState("");
   const [fotoAberta, setFotoAberta] = useState(false);
@@ -124,7 +124,7 @@ export const CardsTab = () => {
     cards.sort((a, b) => b.media - a.media || a.nome.localeCompare(b.nome, "pt-BR"));
 
     setMembros(cards);
-    setErro("");
+    setErro(null);
     setCarregando(false);
   }, []);
 
@@ -143,7 +143,7 @@ export const CardsTab = () => {
   function abrirEdicao() {
     setRascunho(meuCard?.nome ?? "");
     setEditando(true);
-    setErro("");
+    setErro(null);
   }
 
   async function salvarApelido() {

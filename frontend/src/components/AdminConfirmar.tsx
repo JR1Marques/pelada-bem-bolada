@@ -61,8 +61,8 @@ export const AdminConfirmar = ({
   const [itens, setItens] = useState<ItemMembro[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState<string | null>(null);
-  const [erro, setErro] = useState("");
-  const [aviso, setAviso] = useState("");
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [filtro, setFiltro] = useState("");
 
   const carregar = useCallback(async () => {
@@ -116,7 +116,7 @@ export const AdminConfirmar = ({
     lista.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 
     setItens(lista);
-    setErro("");
+    setErro(null);
     setCarregando(false);
   }, [grupoId, peladaId]);
 
@@ -151,7 +151,7 @@ export const AdminConfirmar = ({
   async function registrar(item: ItemMembro, acao: Acao) {
     if (bloqueado || salvando) return;
     setSalvando(item.usuario_id);
-    setErro("");
+    setErro(null);
 
     const anterior = itens;
     const nova: Situacao =

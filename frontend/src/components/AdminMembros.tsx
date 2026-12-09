@@ -60,8 +60,8 @@ export const AdminMembros = ({ ativo }: AdminMembrosProps) => {
   const [salvando, setSalvando] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<Filtro>("todos");
   const [busca, setBusca] = useState("");
-  const [erro, setErro] = useState("");
-  const [aviso, setAviso] = useState("");
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [tempoReal, setTempoReal] = useState(false);
 
   const carregar = useCallback(async () => {
@@ -97,7 +97,7 @@ export const AdminMembros = ({ ativo }: AdminMembrosProps) => {
     });
 
     setItens(lista);
-    setErro("");
+    setErro(null);
     setCarregando(false);
   }, []);
 
@@ -168,7 +168,7 @@ export const AdminMembros = ({ ativo }: AdminMembrosProps) => {
   async function mudarStatus(item: Item, status: Status) {
     if (!grupoId || salvando) return;
     setSalvando(item.usuario_id);
-    setErro("");
+    setErro(null);
 
     const { error } = await supabase
       .from("membros_grupo")
@@ -193,7 +193,7 @@ export const AdminMembros = ({ ativo }: AdminMembrosProps) => {
   async function mudarCategoria(item: Item, categoria: Categoria) {
     if (!grupoId || salvando) return;
     setSalvando(item.usuario_id);
-    setErro("");
+    setErro(null);
 
     const { error } = await supabase
       .from("membros_grupo")
@@ -215,7 +215,7 @@ export const AdminMembros = ({ ativo }: AdminMembrosProps) => {
   async function remover(item: Item) {
     if (!grupoId || salvando) return;
     setSalvando(item.usuario_id);
-    setErro("");
+    setErro(null);
 
     const { error } = await supabase
       .from("membros_grupo")
