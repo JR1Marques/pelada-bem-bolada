@@ -1,6 +1,8 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
+import type { FotoInfo } from "../lib/imagens";
 import { supabase } from "../lib/supabase";
+import { Avatar, EditorFoto } from "./FotoPerfil";
 
 interface ProfileModalProps {
   isOpen: boolean;
@@ -14,6 +16,8 @@ export const ProfileModal = ({ isOpen, onClose }: ProfileModalProps) => {
   const [phone, setPhone] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [foto, setFoto] = useState<FotoInfo | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -22,6 +26,7 @@ export const ProfileModal = ({ isOpen, onClose }: ProfileModalProps) => {
           data: { user },
         } = await supabase.auth.getUser();
         if (user) {
+          setUserId(user.id);
           setNickname(user.user_metadata?.nickname || user.email?.split("@")[0] || "");
           setPosition(user.user_metadata?.position || "Curinga");
 
@@ -35,6 +40,11 @@ export const ProfileModal = ({ isOpen, onClose }: ProfileModalProps) => {
             setBirthDate(perfil.data_nascimento || "");
             setPhone(perfil.telefone || "");
             if (perfil.posicao) setPosition(perfil.posicao);
+            if (perfil.foto) {
+              setFoto({ caminho: perfil.foto, versao: perfil.foto_versao ?? 0 });
+            } else {
+              setFoto(null);
+            }
           }
         }
       };
@@ -75,6 +85,8 @@ export const ProfileModal = ({ isOpen, onClose }: ProfileModalProps) => {
 
   const positions = ["Goleiro", "Defesa", "Meio-Campo", "Ataque", "Curinga"];
 
+  const nomeExibicao = nickname.trim() || "Jogador";
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -102,6 +114,44 @@ export const ProfileModal = ({ isOpen, onClose }: ProfileModalProps) => {
                 >
                   &times;
                 </button>
+              </div>
+
+              {/* Seção de foto de perfil */}
+              <div className="mb-6 rounded-xl bg-gradient-to-br from-blue-50 to-sky-50 p-4 border border-blue-100">
+                <div className="flex items-center gap-3 mb-3">
+                  <Avatar
+                    foto={foto}
+                    nome={nomeExibicao}
+                    tamanho={72}
+                    iniciaisClasse="bg-blue-800 text-white"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-bold text-slate-700 capitalize">{nomeExibicao}</h3>
+                    <p className="text-xs text-slate-500">{position}</p>
+                  </div>
+                </div>
+                {userId && (
+                  <EditorFoto
+                    usuarioId={userId}
+                    foto={foto}
+                    nome={nomeExibicao}
+                    onAtualizado={async () => {
+                      const { data: perfil } = await supabase
+                        .from("perfis")
+                        .select("foto, foto_versao")
+                        .eq("usuario_id", userId)
+                        .single();
+                      if (perfil?.foto) {
+                        setFoto({
+                          caminho: perfil.foto,
+                          versao: perfil.foto_versao ?? 0,
+                        });
+                      } else {
+                        setFoto(null);
+                      }
+                    }}
+                  />
+                )}
               </div>
 
               <form onSubmit={handleSave} className="space-y-4">
