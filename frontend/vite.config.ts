@@ -1,5 +1,5 @@
-import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
 const buildId = new Date().toISOString().slice(2, 16).replace(/[-:T]/g, "");
@@ -13,7 +13,7 @@ export default defineConfig({
     VitePWA({
       registerType: "autoUpdate",
       injectRegister: "auto",
-      includeAssets: ["brasao.png"],
+      includeAssets: ["brasao.png", "icone-app.png", "apple-touch-icon.png"],
       manifest: {
         name: "Pelada Bem Bolada",
         short_name: "Bem Bolada",
@@ -26,9 +26,9 @@ export default defineConfig({
         scope: "/",
         start_url: "/",
         icons: [
-          { src: "brasao.png", sizes: "192x192", type: "image/png" },
-          { src: "brasao.png", sizes: "512x512", type: "image/png" },
-          { src: "brasao.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+          { src: "icone-app.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "icone-app.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "icone-app.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
       },
       workbox: {

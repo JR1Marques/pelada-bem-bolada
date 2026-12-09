@@ -1,10 +1,10 @@
-import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useState } from "react";
-import { carregarFotos, type FotoInfo } from "../lib/imagens";
-import { carregarNomes } from "../lib/nomes";
-import { type Categoria, classeCategoria, rotuloCategoria } from "../lib/pelada";
+import { AnimatePresence, motion } from "framer-motion";
 import { supabase } from "../lib/supabase";
-import { Avatar, EditorFoto } from "./FotoPerfil";
+import { carregarNomes } from "../lib/nomes";
+import { type FotoInfo, carregarFotos, urlAvatar } from "../lib/imagens";
+import { type Categoria, classeCategoria, rotuloCategoria } from "../lib/pelada";
+import { EditorFoto } from "./FotoPerfil";
 
 interface MembroRow {
   usuario_id: string;
@@ -35,8 +35,29 @@ function categoriaDe(valor: string | null): Categoria {
   return "comum";
 }
 
-function avalicaoDe(avaliacao: AvaliacaoRow, usuarioId: string): boolean {
-  return avaliacao.avaliado_id === usuarioId;
+function iniciaisDe(nome: string): string {
+  const partes = nome.trim().split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return "?";
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+  return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
+}
+
+function EstrelasMedia({ media }: { media: number }) {
+  return (
+    <div className="flex items-center justify-center gap-0.5">
+      {[1, 2, 3, 4, 5].map((estrela) => (
+        <span
+          key={`media-${estrela}`}
+          className={`text-sm leading-none ${
+            estrela <= Math.round(media) ? "text-amber-400" : "text-slate-300"
+          }`}
+        >
+          ★
+        </span>
+      ))}
+      <span className="ml-1 text-xs font-black text-slate-700">{media.toFixed(1)}</span>
+    </div>
+  );
 }
 
 export const CardsTab = () => {
@@ -102,7 +123,7 @@ export const CardsTab = () => {
 
     const cards: MembroCard[] = lista.map((item) => {
       const resolvido = nomes.get(item.usuario_id);
-      const notas = avaliacoes.filter((avaliacao) => avalicaoDe(avaliacao, item.usuario_id));
+      const notas = avaliacoes.filter((avaliacao) => avaliacao.avaliado_id === item.usuario_id);
       const soma = notas.reduce((total, avaliacao) => total + (avaliacao.estrelas ?? 0), 0);
       const minha = user
         ? notas.find((avaliacao) => avaliacao.avaliador_id === user.id)?.estrelas
@@ -171,10 +192,6 @@ export const CardsTab = () => {
       data: { nickname: novo, position: meuCard?.posicao ?? "Curinga" },
     });
 
-    setMembros((prev) =>
-      prev.map((item) => (item.usuario_id === currentUserId ? { ...item, nome: novo } : item)),
-    );
-
     await carregar();
     setSalvando(null);
     setEditando(false);
@@ -235,7 +252,7 @@ export const CardsTab = () => {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-xs font-black uppercase tracking-widest text-slate-500">
-          Cards da galera
+          Álbum da galera
         </h2>
         {meuCard && (
           <div className="flex gap-1.5">
@@ -251,7 +268,7 @@ export const CardsTab = () => {
                 type="button"
                 onClick={abrirEdicao}
                 className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 transition-colors hover:bg-amber-200"
-              >
+            >
                 ✏️ Meu apelido
               </button>
             )}
@@ -303,9 +320,6 @@ export const CardsTab = () => {
                 onChange={(evento) => setRascunho(evento.target.value)}
                 className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-amber-400"
               />
-              <p className="mt-1 text-[10px] text-amber-700">
-                Este nome aparece nos cards, na lista de confirmação e nos times sorteados.
-              </p>
               <div className="mt-2 flex gap-2">
                 <button
                   type="button"
@@ -341,9 +355,9 @@ export const CardsTab = () => {
       )}
 
       {carregando ? (
-        <div className="space-y-3">
-          {["a", "b", "c"].map((chave) => (
-            <div key={`sk-${chave}`} className="h-24 animate-pulse rounded-2xl bg-slate-100" />
+        <div className="grid grid-cols-2 gap-3">
+          {["a", "b", "c", "d"].map((chave) => (
+            <div key={`sk-${chave}`} className="h-56 animate-pulse rounded-2xl bg-slate-100" />
           ))}
         </div>
       ) : membros.length === 0 ? (
@@ -351,101 +365,118 @@ export const CardsTab = () => {
           Nenhum membro aprovado no grupo ainda.
         </p>
       ) : (
-        membros.map((membro) => {
-          const souEu = membro.usuario_id === currentUserId;
-          const ocupado = salvando === membro.usuario_id;
+        <div className="grid grid-cols-2 gap-3">
+          {membros.map((membro) => {
+            const souEu = membro.usuario_id === currentUserId;
+            const ocupado = salvando === membro.usuario_id;
+            const urlFoto = urlAvatar(membro.foto?.caminho, membro.foto?.versao);
 
-          return (
-            <motion.div
-              key={membro.usuario_id}
-              layout
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-            >
-              <div className="flex items-start gap-3">
-                <Avatar
-                  foto={membro.foto}
-                  nome={membro.nome}
-                  tamanho={44}
-                  iniciaisClasse={classeCategoria(membro.categoria)}
-                />
+            return (
+              <motion.div
+                key={membro.usuario_id}
+                layout
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+              >
+                {/* Foto estilo figurinha */}
+                <div className="relative aspect-square w-full overflow-hidden bg-gradient-to-br from-blue-100 via-sky-100 to-emerald-100">
+                  {urlFoto ? (
+                    <img
+                      src={urlFoto}
+                      alt={`Foto de ${membro.nome}`}
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div
+                      className={`flex h-full w-full items-center justify-center text-5xl font-black ${classeCategoria(membro.categoria)}`}
+                    >
+                      {iniciaisDe(membro.nome)}
+                    </div>
+                  )}
 
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <h3 className="min-w-0 truncate text-base font-bold capitalize text-slate-800">
-                      {membro.nome}
-                    </h3>
-                    {souEu && (
-                      <span className="rounded-full bg-slate-200 px-1.5 text-[10px] font-bold text-slate-600">
-                        você
-                      </span>
-                    )}
+                  <div className="absolute left-1.5 top-1.5 flex flex-col gap-1">
                     {(membro.papel === "admin" || membro.papel === "co-admin") && (
-                      <span className="rounded-full bg-amber-400 px-1.5 text-[10px] font-black text-amber-950">
+                      <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[9px] font-black text-amber-950">
                         ADMIN
                       </span>
                     )}
+                    {souEu && (
+                      <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-black text-white">
+                        VOCÊ
+                      </span>
+                    )}
                   </div>
-                  <p className="text-xs text-slate-500">{membro.posicao}</p>
-                  <p className="mt-1 flex items-center gap-1 text-sm">
-                    <span className="text-amber-500">★</span>
-                    <strong className="text-slate-800">{membro.media.toFixed(1)}</strong>
-                    <span className="text-[11px] text-slate-400">({membro.votos})</span>
-                  </p>
-                </div>
 
-                {ehAdmin && !souEu ? (
-                  <select
-                    value={membro.categoria}
-                    disabled={ocupado}
-                    onChange={(evento) =>
-                      void mudarCategoria(membro, evento.target.value as Categoria)
-                    }
-                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-blue-700 disabled:opacity-60"
-                  >
-                    <option value="mensalista">Mensalista</option>
-                    <option value="premium">Avulso Premium</option>
-                    <option value="comum">Avulso Comum</option>
-                  </select>
-                ) : (
                   <span
-                    className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-black ${classeCategoria(membro.categoria)}`}
+                    className={`absolute bottom-1.5 right-1.5 rounded-full px-1.5 py-0.5 text-[9px] font-black ${classeCategoria(membro.categoria)}`}
                   >
                     {rotuloCategoria(membro.categoria)}
                   </span>
-                )}
-              </div>
+                </div>
 
-              {!souEu && (
-                <div className="mt-3 flex items-center gap-1 border-t border-slate-100 pt-3">
-                  <span className="mr-1 text-[10px] font-bold uppercase text-slate-400">
-                    sua nota
-                  </span>
-                  {[1, 2, 3, 4, 5].map((estrela) => (
-                    <motion.button
-                      key={`nota-${membro.usuario_id}-${estrela}`}
-                      type="button"
-                      whileHover={{ scale: 1.15 }}
-                      whileTap={{ scale: 0.9 }}
+                {/* Informações abaixo da foto */}
+                <div className="space-y-1 p-2.5 text-center">
+                  <h3 className="truncate text-sm font-black capitalize text-slate-800">
+                    {membro.nome}
+                  </h3>
+                  <p className="text-[11px] font-semibold text-slate-500">{membro.posicao}</p>
+                  <EstrelasMedia media={membro.media} />
+                  <p className="text-[9px] text-slate-400">{membro.votos} avaliações</p>
+                </div>
+
+                {/* Área de nota */}
+                <div className="border-t border-slate-100 px-2.5 py-2">
+                  {souEu ? (
+                    <p className="text-center text-[10px] italic text-slate-400">
+                      Este é o seu card
+                    </p>
+                  ) : (
+                    <>
+                      <p className="mb-1 text-center text-[9px] font-bold uppercase tracking-wide text-slate-400">
+                        sua nota
+                      </p>
+                      <div className="flex justify-center gap-1">
+                        {[1, 2, 3, 4, 5].map((estrela) => (
+                          <motion.button
+                            key={`nota-${membro.usuario_id}-${estrela}`}
+                            type="button"
+                            whileHover={{ scale: 1.2 }}
+                            whileTap={{ scale: 0.9 }}
+                            disabled={ocupado}
+                            onClick={() => void avaliar(membro, estrela)}
+                            aria-label={`Dar ${estrela} estrelas para ${membro.nome}`}
+                            className={`text-xl leading-none transition-colors disabled:opacity-50 ${
+                              estrela <= membro.minhaNota ? "text-amber-400" : "text-slate-300"
+                            }`}
+                          >
+                            ★
+                          </motion.button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+
+                  {ehAdmin && !souEu && (
+                    <select
+                      value={membro.categoria}
                       disabled={ocupado}
-                      onClick={() => void avaliar(membro, estrela)}
-                      aria-label={`Dar ${estrela} estrelas para ${membro.nome}`}
-                      className={`text-xl leading-none transition-colors disabled:opacity-50 ${
-                        estrela <= membro.minhaNota ? "text-amber-400" : "text-slate-300"
-                      }`}
+                      onChange={(evento) =>
+                        void mudarCategoria(membro, evento.target.value as Categoria)
+                      }
+                      className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-1 py-1 text-[10px] font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-blue-700 disabled:opacity-60"
                     >
-                      ★
-                    </motion.button>
-                  ))}
-                  {membro.minhaNota > 0 && (
-                    <span className="ml-auto text-[10px] font-bold text-emerald-600">salvo ✓</span>
+                      <option value="mensalista">Mensalista</option>
+                      <option value="premium">Avulso Premium</option>
+                      <option value="comum">Avulso Comum</option>
+                    </select>
                   )}
                 </div>
-              )}
-            </motion.div>
-          );
-        })
+              </motion.div>
+            );
+          })}
+        </div>
       )}
     </div>
   );
