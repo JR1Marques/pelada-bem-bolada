@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { LISTA_ATRIBUTOS } from "../lib/atributos";
 import { siglaCategoria } from "../lib/pelada";
 import { abreviarPosicao, formatarNota, type SorteioSnapshot } from "../lib/sorteio";
 
@@ -85,7 +86,7 @@ export const TimesSorteados = ({
               background: "rgba(255,255,255,0.07)",
               border: "1px solid rgba(255,255,255,0.12)",
             }}
-            title="Diferença de pontos entre o time mais forte e o mais fraco"
+            title="Diferença de nível geral entre o time mais forte e o mais fraco"
           >
             Δ {formatarNota(sorteio.equilibrio)}
           </span>
@@ -139,7 +140,7 @@ export const TimesSorteados = ({
                       color: acento.cor,
                       border: `1px solid ${acento.brilho}`,
                     }}
-                    title="Média das notas do time (0 a 10)"
+                    title="Nível geral do time (0 a 10)"
                   >
                     {time.jogadores.length > 0 ? formatarNota(time.mediaNotas) : "—"}
                   </span>
@@ -156,6 +157,41 @@ export const TimesSorteados = ({
                     className="h-full rounded-full"
                     style={{ background: acento.cor, boxShadow: `0 0 12px ${acento.brilho}` }}
                   />
+                </div>
+
+                <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                  {LISTA_ATRIBUTOS.map((def) => {
+                    const valor = time.atributos[def.chave];
+                    return (
+                      <div
+                        key={`${time.id}-atr-${def.chave}`}
+                        className="rounded-lg px-1.5 py-1"
+                        style={{ background: "rgba(11,18,32,0.5)" }}
+                        title={`${def.nome}: ${formatarNota(valor)}`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className="text-[9px] font-black uppercase"
+                            style={{ color: def.cor }}
+                          >
+                            {def.sigla}
+                          </span>
+                          <span className="font-mono text-[10px] font-bold text-slate-200">
+                            {formatarNota(valor)}
+                          </span>
+                        </div>
+                        <div
+                          className="mt-0.5 h-1 overflow-hidden rounded-full"
+                          style={{ background: "rgba(255,255,255,0.1)" }}
+                        >
+                          <div
+                            className="h-full rounded-full"
+                            style={{ width: `${(valor / 10) * 100}%`, background: def.cor }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {time.jogadores.length === 0 ? (
@@ -247,8 +283,8 @@ export const TimesSorteados = ({
 
         <footer className="mt-3 text-[10px] leading-relaxed text-slate-400">
           <p>
-            O número ao lado do time é a média das notas (0 a 10). Prioridade: total de notas
-            equilibrado → posições distribuídas → menos repetição de duplas. Notas individuais não
+            O número ao lado do time é o nível geral (0 a 10). O sorteio equilibra os seis atributos
+            entre os times, distribui as posições e reduz repetição de duplas. Notas individuais não
             são divulgadas.
           </p>
           <p className="mt-0.5">

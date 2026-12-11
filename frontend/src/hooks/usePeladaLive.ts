@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { completarVetor } from "../lib/atributos";
 import {
   type Categoria,
   type ConfiguracoesGrupo,
@@ -17,7 +18,7 @@ import {
   assinaturaDeTimes,
   construirHistorico,
   type MapaHistorico,
-  type MapaNotas,
+  type MapaPerfis,
   restaurarSnapshot,
   type SorteioSnapshot,
   sortearTimes,
@@ -52,9 +53,15 @@ interface GrupoRow {
   configuracoes: ConfiguracoesGrupo | null;
 }
 
-interface NotaRow {
+interface PerfilSorteioRow {
   usuario_id: string;
-  nota: number | null;
+  ritmo: number | null;
+  finalizacao: number | null;
+  passe: number | null;
+  conducao: number | null;
+  defesa: number | null;
+  fisico: number | null;
+  votos: number | null;
 }
 
 interface HistoricoRow {
@@ -105,7 +112,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
   const [membros, setMembros] = useState<MembroGrupo[]>([]);
   const [posicoes, setPosicoes] = useState<Record<string, string>>({});
   const [configuracoes, setConfiguracoes] = useState<ConfiguracoesGrupo | null>(null);
-  const [notas, setNotas] = useState<MapaNotas>({});
+  const [perfis, setPerfis] = useState<MapaPerfis>({});
   const [historico, setHistorico] = useState<MapaHistorico>({});
   const [eu, setEu] = useState<UsuarioAtual | null>(null);
   const [carregando, setCarregando] = useState(true);
@@ -192,23 +199,30 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     const souAdmin = meuMembro?.papel === "admin" || meuMembro?.papel === "co-admin";
     const decididaAgora = Boolean(meta.lista_travada) || passouDoLimite(meta.data_hora, Date.now());
 
-    const mapaNotas: MapaNotas = {};
+    const mapaPerfis: MapaPerfis = {};
     if (souAdmin || decididaAgora) {
-      const { data: notasData } = await supabase.rpc("notas_sorteio", { p_pelada_id: peladaId });
-      for (const row of (notasData ?? []) as NotaRow[]) {
-        if (typeof row.nota === "number") mapaNotas[row.usuario_id] = row.nota;
+      const { data: perfisData } = await supabase.rpc("perfis_sorteio", { p_pelada_id: peladaId });
+      for (const row of (perfisData ?? []) as PerfilSorteioRow[]) {
+        mapaPerfis[row.usuario_id] = completarVetor({
+          ritmo: row.ritmo ?? undefined,
+          finalizacao: row.finalizacao ?? undefined,
+          passe: row.passe ?? undefined,
+          conducao: row.conducao ?? undefined,
+          defesa: row.defesa ?? undefined,
+          fisico: row.fisico ?? undefined,
+        });
       }
     }
-    setNotas(mapaNotas);
+    setPerfis(mapaPerfis);
 
     const ids = listaMembros.map((membro) => membro.usuario_id);
     const mapaPosicoes: Record<string, string> = {};
     if (ids.length > 0) {
-      const { data: perfis } = await supabase
+      const { data: perfisPosicao } = await supabase
         .from("perfis")
         .select("usuario_id, posicao")
         .in("usuario_id", ids);
-      for (const perfil of (perfis ?? []) as PerfilRow[]) {
+      for (const perfil of (perfisPosicao ?? []) as PerfilRow[]) {
         if (perfil.posicao) mapaPosicoes[perfil.usuario_id] = perfil.posicao;
       }
     }
@@ -298,6 +312,11 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "peladas", filter: `id=eq.${peladaId}` },
+        disparar,
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "avaliacoes_atributos" },
         disparar,
       )
       .subscribe((status) => {
@@ -413,7 +432,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
 
     const registrar = async () => {
       try {
-        const novo = sortearTimes(titularesAtuais, pelada.quantidade_times, notas, historico);
+        const novo = sortearTimes(titularesAtuais, pelada.quantidade_times, perfis, historico);
         const { error } = await supabase.rpc("registrar_sorteio", {
           p_pelada_id: alvo,
           p_times: novo,
@@ -437,7 +456,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     congelada,
     linhaCheia,
     titularesAtuais,
-    notas,
+    perfis,
     historico,
     recarregar,
   ]);
@@ -660,7 +679,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     setSalvandoSorteio(true);
     try {
       const evitar = sorteio ? [sorteio.assinatura, assinaturaDeTimes(sorteio.times)] : [];
-      const novo = sortearTimes(titularesAtuais, pelada.quantidade_times, notas, historico, {
+      const novo = sortearTimes(titularesAtuais, pelada.quantidade_times, perfis, historico, {
         evitarAssinaturas: evitar,
       });
 
@@ -684,7 +703,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
       await recarregar();
       return {
         ok: true,
-        mensagem: "Novos times sorteados, com equilíbrio mantido. 🎲",
+        mensagem: "Novos times sorteados, equilibrados atributo por atributo. 🎲",
         tipo: "sucesso",
       };
     } finally {
