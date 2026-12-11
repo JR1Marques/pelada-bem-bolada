@@ -14,9 +14,10 @@ import {
   snapshotParaRegistros,
 } from "../lib/pelada";
 import {
+  assinaturaDeTimes,
   construirHistorico,
-  type MapaEstrelas,
   type MapaHistorico,
+  type MapaNotas,
   restaurarSnapshot,
   type SorteioSnapshot,
   sortearTimes,
@@ -51,9 +52,9 @@ interface GrupoRow {
   configuracoes: ConfiguracoesGrupo | null;
 }
 
-interface AvaliacaoRow {
-  avaliado_id: string;
-  estrelas: number | null;
+interface NotaRow {
+  usuario_id: string;
+  nota: number | null;
 }
 
 interface HistoricoRow {
@@ -104,7 +105,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
   const [membros, setMembros] = useState<MembroGrupo[]>([]);
   const [posicoes, setPosicoes] = useState<Record<string, string>>({});
   const [configuracoes, setConfiguracoes] = useState<ConfiguracoesGrupo | null>(null);
-  const [estrelas, setEstrelas] = useState<MapaEstrelas>({});
+  const [notas, setNotas] = useState<MapaNotas>({});
   const [historico, setHistorico] = useState<MapaHistorico>({});
   const [eu, setEu] = useState<UsuarioAtual | null>(null);
   const [carregando, setCarregando] = useState(true);
@@ -144,43 +145,37 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     let grupoId = meta.grupo_id;
     if (!grupoId) {
       const { data: primeiroGrupo } = await supabase.from("grupos").select("id").limit(1).single();
-      const identificado = primeiroGrupo as { id: string } | null;
-      grupoId = identificado?.id ?? null;
+      grupoId = (primeiroGrupo as { id: string } | null)?.id ?? null;
     }
 
-    const [jogadoresResp, membrosResp, grupoResp, avaliacoesResp, historicoResp] =
-      await Promise.all([
-        supabase
-          .from("jogadores_peladas")
-          .select(
-            "id, pelada_id, usuario_id, nome, posicao, confirmou, pagou, status_confirmacao, confirmou_em",
-          )
-          .eq("pelada_id", peladaId)
-          .order("confirmou_em", { ascending: true }),
-        grupoId
-          ? supabase
-              .from("membros_grupo")
-              .select("usuario_id, categoria, papel")
-              .eq("grupo_id", grupoId)
-              .eq("status", "aprovado")
-          : Promise.resolve({ data: [] as MembroRow[] }),
-        grupoId
-          ? supabase.from("grupos").select("id, configuracoes").eq("id", grupoId).single()
-          : Promise.resolve({ data: null }),
-        grupoId
-          ? supabase.from("avaliacoes").select("avaliado_id, estrelas").eq("grupo_id", grupoId)
-          : Promise.resolve({ data: [] as AvaliacaoRow[] }),
-        grupoId
-          ? supabase
-              .from("peladas")
-              .select("times_sorteados")
-              .eq("grupo_id", grupoId)
-              .neq("id", peladaId)
-              .not("times_sorteados", "is", null)
-              .order("data_hora", { ascending: false })
-              .limit(8)
-          : Promise.resolve({ data: [] as HistoricoRow[] }),
-      ]);
+    const [jogadoresResp, membrosResp, grupoResp, historicoResp] = await Promise.all([
+      supabase
+        .from("jogadores_peladas")
+        .select(
+          "id, pelada_id, usuario_id, nome, posicao, confirmou, pagou, status_confirmacao, confirmou_em",
+        )
+        .eq("pelada_id", peladaId)
+        .order("confirmou_em", { ascending: true }),
+      grupoId
+        ? supabase
+            .from("membros_grupo")
+            .select("usuario_id, categoria, papel")
+            .eq("grupo_id", grupoId)
+            .eq("status", "aprovado")
+        : Promise.resolve({ data: [] as MembroRow[] }),
+      grupoId
+        ? supabase.from("grupos").select("id, configuracoes").eq("id", grupoId).single()
+        : Promise.resolve({ data: null }),
+      grupoId
+        ? supabase
+            .from("peladas")
+            .select("times_sorteados")
+            .eq("grupo_id", grupoId)
+            .not("times_sorteados", "is", null)
+            .order("data_hora", { ascending: false })
+            .limit(10)
+        : Promise.resolve({ data: [] as HistoricoRow[] }),
+    ]);
 
     const membroRows = (membrosResp.data ?? []) as MembroRow[];
     const listaMembros: MembroGrupo[] = membroRows.map((row) => ({
@@ -192,6 +187,19 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
 
     const grupo = grupoResp.data as GrupoRow | null;
     setConfiguracoes(grupo?.configuracoes ?? null);
+
+    const meuMembro = user ? listaMembros.find((item) => item.usuario_id === user.id) : undefined;
+    const souAdmin = meuMembro?.papel === "admin" || meuMembro?.papel === "co-admin";
+    const decididaAgora = Boolean(meta.lista_travada) || passouDoLimite(meta.data_hora, Date.now());
+
+    const mapaNotas: MapaNotas = {};
+    if (souAdmin || decididaAgora) {
+      const { data: notasData } = await supabase.rpc("notas_sorteio", { p_pelada_id: peladaId });
+      for (const row of (notasData ?? []) as NotaRow[]) {
+        if (typeof row.nota === "number") mapaNotas[row.usuario_id] = row.nota;
+      }
+    }
+    setNotas(mapaNotas);
 
     const ids = listaMembros.map((membro) => membro.usuario_id);
     const mapaPosicoes: Record<string, string> = {};
@@ -206,21 +214,6 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     }
     setPosicoes(mapaPosicoes);
 
-    const somas: Record<string, { soma: number; quantidade: number }> = {};
-    for (const avaliacao of (avaliacoesResp.data ?? []) as AvaliacaoRow[]) {
-      const nota = avaliacao.estrelas ?? 0;
-      if (nota <= 0) continue;
-      const atual = somas[avaliacao.avaliado_id] ?? { soma: 0, quantidade: 0 };
-      atual.soma += nota;
-      atual.quantidade += 1;
-      somas[avaliacao.avaliado_id] = atual;
-    }
-    const mapaEstrelas: MapaEstrelas = {};
-    for (const [usuarioId, dados] of Object.entries(somas)) {
-      mapaEstrelas[usuarioId] = dados.soma / dados.quantidade;
-    }
-    setEstrelas(mapaEstrelas);
-
     const snapshots: SorteioSnapshot[] = [];
     for (const row of (historicoResp.data ?? []) as HistoricoRow[]) {
       const snapshot = restaurarSnapshot(row.times_sorteados);
@@ -229,31 +222,31 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     setHistorico(construirHistorico(snapshots));
 
     const rows = (jogadoresResp.data ?? []) as JogadorRow[];
-    const registros: JogadorRegistro[] = rows.map((row) => {
-      const doMembro = listaMembros.find((membro) => membro.usuario_id === row.usuario_id);
-      return {
-        id: row.id,
-        pelada_id: row.pelada_id,
-        usuario_id: row.usuario_id,
-        nome: row.nome,
-        posicao: row.posicao || mapaPosicoes[row.usuario_id] || "Curinga",
-        categoria: doMembro?.categoria ?? "comum",
-        status_confirmacao: statusDe(row),
-        confirmou_em: row.confirmou_em,
-        pagou: Boolean(row.pagou),
-      };
-    });
-    setJogadores(registros);
+    setJogadores(
+      rows.map((row) => {
+        const doMembro = listaMembros.find((membro) => membro.usuario_id === row.usuario_id);
+        return {
+          id: row.id,
+          pelada_id: row.pelada_id,
+          usuario_id: row.usuario_id,
+          nome: row.nome,
+          posicao: row.posicao || mapaPosicoes[row.usuario_id] || "Curinga",
+          categoria: doMembro?.categoria ?? "comum",
+          status_confirmacao: statusDe(row),
+          confirmou_em: row.confirmou_em,
+          pagou: Boolean(row.pagou),
+        };
+      }),
+    );
 
     if (user) {
-      const meuMembro = listaMembros.find((membro) => membro.usuario_id === user.id);
       const metadata = user.user_metadata as { nickname?: string; position?: string } | null;
       setEu({
         id: user.id,
         nome: metadata?.nickname || user.email?.split("@")[0] || "Jogador",
         posicao: mapaPosicoes[user.id] || metadata?.position || "Curinga",
         categoria: meuMembro?.categoria ?? "comum",
-        ehAdmin: meuMembro?.papel === "admin" || meuMembro?.papel === "co-admin",
+        ehAdmin: souAdmin,
         ehMensalista: meuMembro?.categoria === "mensalista",
       });
     } else {
@@ -420,7 +413,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
 
     const registrar = async () => {
       try {
-        const novo = sortearTimes(titularesAtuais, pelada.quantidade_times, estrelas, historico);
+        const novo = sortearTimes(titularesAtuais, pelada.quantidade_times, notas, historico);
         const { error } = await supabase.rpc("registrar_sorteio", {
           p_pelada_id: alvo,
           p_times: novo,
@@ -444,7 +437,7 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
     congelada,
     linhaCheia,
     titularesAtuais,
-    estrelas,
+    notas,
     historico,
     recarregar,
   ]);
@@ -666,21 +659,32 @@ export function usePeladaLive(peladaId: string | null, aberto: boolean) {
 
     setSalvandoSorteio(true);
     try {
-      const novo = sortearTimes(titularesAtuais, pelada.quantidade_times, estrelas, historico);
+      const evitar = sorteio ? [sorteio.assinatura, assinaturaDeTimes(sorteio.times)] : [];
+      const novo = sortearTimes(titularesAtuais, pelada.quantidade_times, notas, historico, {
+        evitarAssinaturas: evitar,
+      });
+
+      if (sorteio && novo.assinatura === sorteio.assinatura) {
+        return {
+          ok: false,
+          tipo: "aviso",
+          mensagem: "Com essa quantidade de jogadores não existe outra combinação equilibrada.",
+        };
+      }
+
       const { error } = await supabase.rpc("registrar_sorteio", {
         p_pelada_id: pelada.id,
         p_times: novo,
         p_travar: true,
       });
 
-      if (error) {
+      if (error)
         return { ok: false, mensagem: "Não foi possível registrar o sorteio.", tipo: "erro" };
-      }
 
       await recarregar();
       return {
         ok: true,
-        mensagem: "Times sorteados e lista travada. Escalação publicada! 🎲",
+        mensagem: "Novos times sorteados, com equilíbrio mantido. 🎲",
         tipo: "sucesso",
       };
     } finally {

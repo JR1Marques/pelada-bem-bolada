@@ -10,6 +10,7 @@ import { CardsTab } from "./CardsTab";
 import { ConvitesTab } from "./ConvitesTab";
 import { CreatePeladaModal } from "./CreatePeladaModal";
 import { GameCard } from "./GameCard";
+import { InstallApp } from "./InstallApp";
 import { PaymentTab } from "./PaymentTab";
 import { PeladaDetailsModal } from "./PeladaDetailsModal";
 import { ProfileModal } from "./ProfileModal";
@@ -151,7 +152,7 @@ export const Dashboard = () => {
     { chave: "pagamento", rotulo: "Pagar", visivel: !ehAdmin },
   ];
 
-  const largo = aba === "avisos" || aba === "convites" || aba === "membros";
+  const largo = aba === "avisos" || aba === "convites" || aba === "membros" || aba === "cards";
 
   return (
     <motion.main
@@ -159,6 +160,8 @@ export const Dashboard = () => {
       animate={{ opacity: 1 }}
       className={`mx-auto min-h-screen px-5 pb-24 pt-6 ${largo ? "max-w-6xl" : "max-w-md"}`}
     >
+      <InstallApp />
+
       <header className="mb-6 flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <img src="/brasao.png" alt="Brasão" className="h-12 w-12 shrink-0 drop-shadow-md" />

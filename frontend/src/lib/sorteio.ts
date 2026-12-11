@@ -1,14 +1,16 @@
 import type { Categoria, JogadorRegistro } from "./pelada";
 
-export const ESTRELA_PADRAO = 3;
+export const NOTA_PADRAO = 6;
+export const NOTA_MAXIMA = 10;
 
-const PESO_ESTRELAS = 100;
-const PESO_POSICAO = 14;
-const PESO_HISTORICO = 2;
-const REINICIOS = 12;
-const PASSOS_REFINO = 30;
+const PESO_NOTAS = 100;
+const PESO_POSICAO = 56;
+const PESO_HISTORICO = 8;
+const REINICIOS = 36;
+const PASSOS_REFINO = 24;
+const TOLERANCIA = 60;
 
-export type MapaEstrelas = Record<string, number>;
+export type MapaNotas = Record<string, number>;
 export type MapaHistorico = Record<string, number>;
 
 export interface JogadorTime {
@@ -23,8 +25,8 @@ export interface TimeSorteado {
   id: string;
   rotulo: string;
   jogadores: JogadorTime[];
-  totalEstrelas: number;
-  mediaEstrelas: number;
+  totalNotas: number;
+  mediaNotas: number;
   posicoes: Record<string, number>;
 }
 
@@ -34,8 +36,14 @@ export interface SorteioSnapshot {
   quantidadeTimes: number;
   mediaGeral: number;
   equilibrio: number;
+  assinatura: string;
   times: TimeSorteado[];
   goleiros: JogadorTime[];
+}
+
+export interface OpcoesSorteio {
+  semente?: number;
+  evitarAssinaturas?: string[];
 }
 
 interface EstadoTime {
@@ -52,6 +60,10 @@ const ORDEM_POSICAO: Record<string, number> = {
   Curinga: 4,
 };
 
+export function formatarNota(valor: number): string {
+  return valor.toFixed(1).replace(".", ",");
+}
+
 export function abreviarPosicao(posicao: string): string {
   if (posicao === "Goleiro") return "GOL";
   if (posicao === "Defesa") return "DEF";
@@ -64,10 +76,28 @@ export function chavePar(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
-export function estrelaDe(usuarioId: string, estrelas: MapaEstrelas): number {
-  const valor = estrelas[usuarioId];
-  if (typeof valor !== "number" || Number.isNaN(valor) || valor <= 0) return ESTRELA_PADRAO;
-  return valor;
+export function notaDe(usuarioId: string, notas: MapaNotas): number {
+  const valor = notas[usuarioId];
+  if (typeof valor !== "number" || Number.isNaN(valor) || valor < 0) return NOTA_PADRAO;
+  return Math.min(NOTA_MAXIMA, valor);
+}
+
+export function assinaturaDeTimes(times: { jogadores: { usuario_id: string }[] }[]): string {
+  return times
+    .map((time) =>
+      time.jogadores
+        .map((jogador) => jogador.usuario_id)
+        .sort()
+        .join(","),
+    )
+    .sort()
+    .join("|");
+}
+
+function aleatorio(): number {
+  const buffer = new Uint32Array(1);
+  crypto.getRandomValues(buffer);
+  return buffer[0];
 }
 
 function criarRandom(semente: number): () => number {
@@ -114,11 +144,11 @@ function alvosPorPosicao(jogadores: JogadorRegistro[], grupos: number): Record<s
   return alvos;
 }
 
-function recalcular(estado: EstadoTime, estrelas: MapaEstrelas): void {
+function recalcular(estado: EstadoTime, notas: MapaNotas): void {
   let total = 0;
   const posicoes: Record<string, number> = {};
   for (const jogador of estado.jogadores) {
-    total += estrelaDe(jogador.usuario_id, estrelas);
+    total += notaDe(jogador.usuario_id, notas);
     posicoes[jogador.posicao] = (posicoes[jogador.posicao] ?? 0) + 1;
   }
   estado.total = total;
@@ -140,24 +170,25 @@ function repeticaoCom(
 function custoInserir(
   estado: EstadoTime,
   jogador: JogadorRegistro,
-  estrelas: MapaEstrelas,
+  notas: MapaNotas,
   historico: MapaHistorico,
   alvos: Record<string, number>,
+  ruido: number,
 ): number {
-  const novoTotal = estado.total + estrelaDe(jogador.usuario_id, estrelas);
+  const novoTotal = estado.total + notaDe(jogador.usuario_id, notas);
   const atual = estado.posicoes[jogador.posicao] ?? 0;
   const alvo = alvos[jogador.posicao] ?? 0;
   const excesso = Math.max(0, atual + 1 - alvo);
   return (
-    PESO_ESTRELAS * novoTotal +
+    PESO_NOTAS * novoTotal +
     PESO_POSICAO * excesso * excesso +
-    PESO_HISTORICO * repeticaoCom(estado, jogador, historico)
+    PESO_HISTORICO * repeticaoCom(estado, jogador, historico) +
+    ruido
   );
 }
 
 function objetivo(
   estados: EstadoTime[],
-  estrelas: MapaEstrelas,
   historico: MapaHistorico,
   alvos: Record<string, number>,
 ): number {
@@ -174,8 +205,7 @@ function objetivo(
   let posicional = 0;
   for (const estado of estados) {
     for (const [posicao, quantidade] of Object.entries(estado.posicoes)) {
-      const alvo = alvos[posicao] ?? 0;
-      posicional += Math.max(0, quantidade - alvo) ** 2;
+      posicional += Math.max(0, quantidade - (alvos[posicao] ?? 0)) ** 2;
     }
   }
 
@@ -189,17 +219,16 @@ function objetivo(
     }
   }
 
-  void estrelas;
-  return PESO_ESTRELAS * variancia + PESO_POSICAO * posicional + PESO_HISTORICO * repeticao;
+  return PESO_NOTAS * variancia + PESO_POSICAO * posicional + PESO_HISTORICO * repeticao;
 }
 
 function refinar(
   estados: EstadoTime[],
-  estrelas: MapaEstrelas,
+  notas: MapaNotas,
   historico: MapaHistorico,
   alvos: Record<string, number>,
 ): number {
-  let melhor = objetivo(estados, estrelas, historico, alvos);
+  let melhor = objetivo(estados, historico, alvos);
 
   for (let passo = 0; passo < PASSOS_REFINO; passo += 1) {
     let houveMelhora = false;
@@ -217,18 +246,18 @@ function refinar(
 
             timeA.jogadores[i] = jogadorB;
             timeB.jogadores[j] = jogadorA;
-            recalcular(timeA, estrelas);
-            recalcular(timeB, estrelas);
+            recalcular(timeA, notas);
+            recalcular(timeB, notas);
 
-            const valor = objetivo(estados, estrelas, historico, alvos);
+            const valor = objetivo(estados, historico, alvos);
             if (valor < melhor - 1e-9) {
               melhor = valor;
               houveMelhora = true;
             } else {
               timeA.jogadores[i] = jogadorA;
               timeB.jogadores[j] = jogadorB;
-              recalcular(timeA, estrelas);
-              recalcular(timeB, estrelas);
+              recalcular(timeA, notas);
+              recalcular(timeB, notas);
             }
           }
         }
@@ -283,32 +312,37 @@ export function construirHistorico(snapshots: SorteioSnapshot[]): MapaHistorico 
 export function sortearTimes(
   presentes: JogadorRegistro[],
   quantidadeTimes: number,
-  estrelas: MapaEstrelas,
+  notas: MapaNotas,
   historico: MapaHistorico,
-  semente?: number,
+  opcoes: OpcoesSorteio = {},
 ): SorteioSnapshot {
   const grupos = Math.min(8, Math.max(2, Math.floor(quantidadeTimes) || 2));
+  const evitar = new Set(opcoes.evitarAssinaturas ?? []);
 
   const goleiros = presentes
     .filter((jogador) => jogador.posicao === "Goleiro")
     .sort((a, b) => tempoConfirmacao(a) - tempoConfirmacao(b));
-
   const linha = presentes.filter((jogador) => jogador.posicao !== "Goleiro");
 
-  const sementeBase = semente ?? Math.floor(Math.random() * 2147483647);
+  const sementeBase = opcoes.semente ?? aleatorio();
   const limites = capacidades(linha.length, grupos);
   const alvos = alvosPorPosicao(linha, grupos);
 
-  let melhorEstados: EstadoTime[] | null = null;
-  let melhorValor = Number.POSITIVE_INFINITY;
-  let melhorSemente = sementeBase;
+  interface Candidato {
+    estados: EstadoTime[];
+    valor: number;
+    assinatura: string;
+    semente: number;
+  }
+
+  const candidatos: Candidato[] = [];
 
   for (let tentativa = 0; tentativa < REINICIOS; tentativa += 1) {
     const sementeTentativa = (sementeBase + tentativa * 7919) >>> 0;
     const random = criarRandom(sementeTentativa);
 
     const fila = embaralhar(linha, random).sort(
-      (a, b) => estrelaDe(b.usuario_id, estrelas) - estrelaDe(a.usuario_id, estrelas),
+      (a, b) => notaDe(b.usuario_id, notas) - notaDe(a.usuario_id, notas),
     );
 
     const estados: EstadoTime[] = [];
@@ -319,10 +353,11 @@ export function sortearTimes(
     for (const jogador of fila) {
       let escolhido = -1;
       let menorCusto = Number.POSITIVE_INFINITY;
+      const ruido = random() * 6;
 
       for (let indice = 0; indice < grupos; indice += 1) {
         if (estados[indice].jogadores.length >= limites[indice]) continue;
-        const custo = custoInserir(estados[indice], jogador, estrelas, historico, alvos);
+        const custo = custoInserir(estados[indice], jogador, notas, historico, alvos, ruido);
         if (custo < menorCusto) {
           menorCusto = custo;
           escolhido = indice;
@@ -331,25 +366,36 @@ export function sortearTimes(
 
       if (escolhido < 0) continue;
       estados[escolhido].jogadores.push(jogador);
-      recalcular(estados[escolhido], estrelas);
+      recalcular(estados[escolhido], notas);
     }
 
-    const valor = refinar(estados, estrelas, historico, alvos);
-    if (valor < melhorValor) {
-      melhorValor = valor;
-      melhorEstados = estados;
-      melhorSemente = sementeTentativa;
+    const valor = refinar(estados, notas, historico, alvos);
+    const assinatura = assinaturaDeTimes(estados);
+    if (!candidatos.some((candidato) => candidato.assinatura === assinatura)) {
+      candidatos.push({ estados, valor, assinatura, semente: sementeTentativa });
     }
   }
 
-  const estadosFinais = melhorEstados ?? [];
+  if (candidatos.length === 0) {
+    const vazios: EstadoTime[] = [];
+    for (let indice = 0; indice < grupos; indice += 1) {
+      vazios.push({ jogadores: [], total: 0, posicoes: {} });
+    }
+    candidatos.push({ estados: vazios, valor: 0, assinatura: "", semente: sementeBase });
+  }
 
-  const times: TimeSorteado[] = estadosFinais.map((estado, indice) => {
+  const melhorValor = candidatos.reduce(
+    (menor, c) => Math.min(menor, c.valor),
+    Number.POSITIVE_INFINITY,
+  );
+  const bons = candidatos.filter((c) => c.valor <= melhorValor + TOLERANCIA);
+  const ineditos = bons.filter((c) => !evitar.has(c.assinatura));
+  const pool = ineditos.length > 0 ? ineditos : bons;
+  const escolhido = pool[aleatorio() % pool.length];
+
+  const times: TimeSorteado[] = escolhido.estados.map((estado, indice) => {
     const ordenados = [...estado.jogadores].sort(ordenarParaExibicao);
-    const total = ordenados.reduce(
-      (soma, jogador) => soma + estrelaDe(jogador.usuario_id, estrelas),
-      0,
-    );
+    const total = ordenados.reduce((soma, jogador) => soma + notaDe(jogador.usuario_id, notas), 0);
     const posicoes: Record<string, number> = {};
     for (const jogador of ordenados) {
       posicoes[jogador.posicao] = (posicoes[jogador.posicao] ?? 0) + 1;
@@ -358,25 +404,23 @@ export function sortearTimes(
       id: `time-${indice + 1}`,
       rotulo: `Time ${indice + 1}`,
       jogadores: ordenados.map(paraJogadorTime),
-      totalEstrelas: total,
-      mediaEstrelas: ordenados.length > 0 ? total / ordenados.length : 0,
+      totalNotas: total,
+      mediaNotas: ordenados.length > 0 ? total / ordenados.length : 0,
       posicoes,
     };
   });
 
-  const totais = times.map((time) => time.totalEstrelas);
+  const totais = times.map((time) => time.totalNotas);
   const equilibrio = totais.length > 0 ? Math.max(...totais) - Math.min(...totais) : 0;
-  const somaLinha = linha.reduce(
-    (soma, jogador) => soma + estrelaDe(jogador.usuario_id, estrelas),
-    0,
-  );
+  const somaLinha = linha.reduce((soma, jogador) => soma + notaDe(jogador.usuario_id, notas), 0);
 
   return {
     geradoEm: new Date().toISOString(),
-    semente: melhorSemente,
+    semente: escolhido.semente,
     quantidadeTimes: grupos,
     mediaGeral: linha.length > 0 ? somaLinha / linha.length : 0,
     equilibrio,
+    assinatura: escolhido.assinatura,
     times,
     goleiros: goleiros.map(paraJogadorTime),
   };
@@ -444,16 +488,21 @@ export function restaurarSnapshot(valor: unknown): SorteioSnapshot | null {
       }
     }
 
-    const total = numero(item.totalEstrelas, 0);
+    const legado = typeof item.mediaEstrelas === "number";
+    const totalPadrao = legado ? numero(item.totalEstrelas, 0) * 2 : 0;
+    const total = numero(item.totalNotas, totalPadrao);
+    const mediaPadrao = legado
+      ? numero(item.mediaEstrelas, 0) * 2
+      : jogadores.length > 0
+        ? total / jogadores.length
+        : 0;
+
     times.push({
       id: texto(item.id, `time-${times.length + 1}`),
       rotulo: texto(item.rotulo, `Time ${times.length + 1}`),
       jogadores,
-      totalEstrelas: total,
-      mediaEstrelas: numero(
-        item.mediaEstrelas,
-        jogadores.length > 0 ? total / jogadores.length : 0,
-      ),
+      totalNotas: total,
+      mediaNotas: numero(item.mediaNotas, mediaPadrao),
       posicoes,
     });
   }
@@ -468,14 +517,16 @@ export function restaurarSnapshot(valor: unknown): SorteioSnapshot | null {
     }
   }
 
-  const totais = times.map((time) => time.totalEstrelas);
+  const totais = times.map((time) => time.totalNotas);
+  const legadoGeral = typeof raiz.mediaGeral === "number" && !("assinatura" in raiz);
 
   return {
     geradoEm: texto(raiz.geradoEm, new Date().toISOString()),
     semente: numero(raiz.semente, 0),
     quantidadeTimes: numero(raiz.quantidadeTimes, times.length),
-    mediaGeral: numero(raiz.mediaGeral, 0),
+    mediaGeral: legadoGeral ? numero(raiz.mediaGeral, 0) * 2 : numero(raiz.mediaGeral, 0),
     equilibrio: numero(raiz.equilibrio, Math.max(...totais) - Math.min(...totais)),
+    assinatura: texto(raiz.assinatura, assinaturaDeTimes(times)),
     times,
     goleiros,
   };

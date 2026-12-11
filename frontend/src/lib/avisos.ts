@@ -1,7 +1,6 @@
 import type { ConfiguracoesGrupo, Listas, PeladaMeta } from "./pelada";
 import { fimDoDia, limiteDe, valorDoJogador } from "./pelada";
-import type { SorteioSnapshot } from "./sorteio";
-import { abreviarPosicao } from "./sorteio";
+import { abreviarPosicao, formatarNota, type SorteioSnapshot } from "./sorteio";
 
 export type TipoAviso = "vespera" | "prazo" | "times" | "proxima";
 export type EstadoAviso = "agendado" | "disponivel" | "copiado" | "expirado" | "obsoleto";
@@ -84,9 +83,9 @@ function hora(data: Date): string {
 
 function dataCurta(iso: string, completa: boolean): string {
   const data = new Date(iso);
-  const dia = DIAS[data.getDay()];
-  const curto = DIAS_CURTOS[data.getDay()];
-  return `${completa ? dia : curto}, ${dois(data.getDate())}/${dois(data.getMonth() + 1)}`;
+  return `${completa ? DIAS[data.getDay()] : DIAS_CURTOS[data.getDay()]}, ${dois(
+    data.getDate(),
+  )}/${dois(data.getMonth() + 1)}`;
 }
 
 export function janelaVespera(
@@ -106,10 +105,7 @@ export function janelaVespera(
 export function janelaPrazo(
   dataHora: string,
   antecedencia: number,
-): {
-  abre: number;
-  fecha: number;
-} {
+): { abre: number; fecha: number } {
   const limite = limiteDe(dataHora).getTime();
   return { abre: limite - antecedencia * 60_000, fecha: limite };
 }
@@ -117,10 +113,7 @@ export function janelaPrazo(
 export function janelaTimes(
   pelada: PeladaMeta,
   sorteio: SorteioSnapshot | null,
-): {
-  abre: number;
-  fecha: number;
-} {
+): { abre: number; fecha: number } {
   const marco = pelada.times_sorteados_em ?? sorteio?.geradoEm ?? null;
   const abre = marco ? new Date(marco).getTime() : limiteDe(pelada.data_hora).getTime();
   return { abre, fecha: fimDoDia(pelada.data_hora).getTime() };
@@ -233,8 +226,7 @@ function tituloProxima(cfg: ConfigAvisos): string {
 }
 
 function linhaVagas(pelada: PeladaMeta, cfg: ConfigAvisos): string {
-  const marca = cfg.emojis >= 3 ? "🧤 " : "";
-  return `${marca}${pelada.vagas_goleiros} goleiros + ${pelada.vagas_linha} de linha`;
+  return `${cfg.emojis >= 3 ? "🧤 " : ""}${pelada.vagas_goleiros} goleiros + ${pelada.vagas_linha} de linha`;
 }
 
 function rodape(mensagem: string[], cfg: ConfigAvisos): string {
@@ -252,7 +244,6 @@ function rodape(mensagem: string[], cfg: ConfigAvisos): string {
 function mensagemVespera(item: AvisoItem, cfg: ConfigAvisos): string {
   const p = item.pelada;
   const completa = cfg.tamanho === "completo";
-  const limite = hora(limiteDe(p.data_hora));
   const corpo: string[] = [abertura(cfg, "⚽"), "", tituloVespera(cfg), ""];
 
   corpo.push(
@@ -261,11 +252,10 @@ function mensagemVespera(item: AvisoItem, cfg: ConfigAvisos): string {
   corpo.push(`${cfg.emojis >= 2 ? "📍 " : ""}${p.local}`);
   corpo.push("");
   corpo.push(`Vagas: ${linhaVagas(p, cfg)}`);
-  corpo.push(`${cfg.emojis >= 2 ? "⏰ " : ""}Confirmações até *${limite}*`);
+  corpo.push(`${cfg.emojis >= 2 ? "⏰ " : ""}Confirmações até *${hora(limiteDe(p.data_hora))}*`);
 
   if (completa) {
-    const total = contarGoleiros(item.listas) + contarLinha(item.listas);
-    corpo.push(`Confirmados até agora: ${total}`);
+    corpo.push(`Confirmados até agora: ${contarGoleiros(item.listas) + contarLinha(item.listas)}`);
   }
 
   if (cfg.valores && p.valor_por_jogador > 0) {
@@ -286,7 +276,6 @@ function mensagemVespera(item: AvisoItem, cfg: ConfigAvisos): string {
 function mensagemPrazo(item: AvisoItem, cfg: ConfigAvisos): string {
   const p = item.pelada;
   const completa = cfg.tamanho === "completo";
-  const limite = hora(limiteDe(p.data_hora));
   const goleiros = contarGoleiros(item.listas);
   const linha = contarLinha(item.listas);
   const espera = item.listas.esperaLinha.length + item.listas.esperaGoleiros.length;
@@ -296,7 +285,7 @@ function mensagemPrazo(item: AvisoItem, cfg: ConfigAvisos): string {
     "",
     tituloPrazo(cfg, cfg.antecedencia),
     "",
-    `Prazo encerra às *${limite}*.`,
+    `Prazo encerra às *${hora(limiteDe(p.data_hora))}*.`,
     "",
     `${cfg.emojis >= 3 ? "🧤 " : ""}Goleiros: ${goleiros}/${p.vagas_goleiros}`,
     `${cfg.emojis >= 3 ? "👟 " : ""}Linha: ${linha}/${p.vagas_linha}`,
@@ -305,25 +294,24 @@ function mensagemPrazo(item: AvisoItem, cfg: ConfigAvisos): string {
   if (cfg.espera) {
     corpo.push(`${cfg.emojis >= 2 ? "⏳ " : ""}Na fila: ${espera}`);
     if (completa && item.listas.esperaLinha.length > 0) {
-      const nomes = item.listas.esperaLinha
-        .slice(0, 6)
-        .map((jogador, posicao) => `${posicao + 1}. ${jogador.nome}`);
       corpo.push("");
       corpo.push("_Fila de linha (ainda não escalados):_");
-      corpo.push(...nomes);
+      corpo.push(
+        ...item.listas.esperaLinha
+          .slice(0, 6)
+          .map((jogador, posicao) => `${posicao + 1}. ${jogador.nome}`),
+      );
     }
   }
 
   const faltam = Math.max(0, p.vagas_linha - linha);
   if (completa) {
     corpo.push("");
-    if (faltam > 0) {
-      corpo.push(
-        `${cfg.emojis >= 2 ? "🔓 " : ""}Faltam ${faltam} na linha. Mensalista que não vai: confirme *ausência* e libere a vaga.`,
-      );
-    } else {
-      corpo.push("Linha completa. Mensalista que não vai: confirme *ausência*.");
-    }
+    corpo.push(
+      faltam > 0
+        ? `${cfg.emojis >= 2 ? "🔓 " : ""}Faltam ${faltam} na linha. Mensalista que não vai: confirme *ausência* e libere a vaga.`
+        : "Linha completa. Mensalista que não vai: confirme *ausência*.",
+    );
     corpo.push("_Quem não entrar na lista quando fechar não joga — sem banco nem revezamento._");
   }
 
@@ -356,31 +344,26 @@ function mensagemTimes(item: AvisoItem, cfg: ConfigAvisos): string {
     corpo.push("");
     const marca = cfg.emojis >= 2 ? `${marcas[indice % marcas.length]} ` : "";
     const media =
-      cfg.estrelas && time.jogadores.length > 0 ? ` — ${time.mediaEstrelas.toFixed(1)} ★` : "";
+      cfg.estrelas && time.jogadores.length > 0 ? ` — média ${formatarNota(time.mediaNotas)}` : "";
     corpo.push(`${marca}*${time.rotulo.toUpperCase()}*${media}`);
     for (const jogador of time.jogadores) {
-      const posicao = completa ? ` (${abreviarPosicao(jogador.posicao)})` : "";
-      corpo.push(`• ${jogador.nome}${posicao}`);
+      corpo.push(`• ${jogador.nome}${completa ? ` (${abreviarPosicao(jogador.posicao)})` : ""}`);
     }
   });
 
   if (sorteio.goleiros.length > 0) {
     corpo.push("");
     corpo.push(`${cfg.emojis >= 2 ? "🧤 " : ""}*GOLEIROS* (fixos)`);
-    for (const goleiro of sorteio.goleiros) {
-      corpo.push(`• ${goleiro.nome}`);
-    }
+    for (const goleiro of sorteio.goleiros) corpo.push(`• ${goleiro.nome}`);
   }
 
   const escalados =
     sorteio.goleiros.length + sorteio.times.reduce((soma, time) => soma + time.jogadores.length, 0);
-  const vagas = p.vagas_goleiros + p.vagas_linha;
 
   corpo.push("");
-  corpo.push(`Escalados: *${escalados}/${vagas}*`);
-
+  corpo.push(`Escalados: *${escalados}/${p.vagas_goleiros + p.vagas_linha}*`);
   if (cfg.estrelas && completa) {
-    corpo.push(`Equilíbrio: Δ ${sorteio.equilibrio.toFixed(1)} ★ entre os times`);
+    corpo.push(`Equilíbrio entre os times: Δ ${formatarNota(sorteio.equilibrio)}`);
   }
 
   corpo.push("");

@@ -1,6 +1,6 @@
 import { motion } from "framer-motion";
 import { siglaCategoria } from "../lib/pelada";
-import { abreviarPosicao, type SorteioSnapshot } from "../lib/sorteio";
+import { abreviarPosicao, formatarNota, type SorteioSnapshot } from "../lib/sorteio";
 
 interface TimesSorteadosProps {
   sorteio: SorteioSnapshot;
@@ -40,8 +40,8 @@ export const TimesSorteados = ({
   titulo = "Escalação definida",
   compacto = false,
 }: TimesSorteadosProps) => {
-  const maiorMedia = sorteio.times.reduce((maior, time) => Math.max(maior, time.mediaEstrelas), 0);
-  const escala = maiorMedia > 0 ? maiorMedia : 5;
+  const maiorMedia = sorteio.times.reduce((maior, time) => Math.max(maior, time.mediaNotas), 0);
+  const escala = maiorMedia > 0 ? maiorMedia : 10;
   const escalados =
     sorteio.goleiros.length + sorteio.times.reduce((soma, time) => soma + time.jogadores.length, 0);
 
@@ -85,18 +85,15 @@ export const TimesSorteados = ({
               background: "rgba(255,255,255,0.07)",
               border: "1px solid rgba(255,255,255,0.12)",
             }}
-            title="Diferença de estrelas entre o time mais forte e o mais fraco"
+            title="Diferença de pontos entre o time mais forte e o mais fraco"
           >
-            Δ {sorteio.equilibrio.toFixed(1)} ★
+            Δ {formatarNota(sorteio.equilibrio)}
           </span>
         </header>
 
         <div
           className="mb-3 rounded-xl px-3 py-2"
-          style={{
-            background: "rgba(251,191,36,0.10)",
-            border: "1px solid rgba(251,191,36,0.34)",
-          }}
+          style={{ background: "rgba(251,191,36,0.10)", border: "1px solid rgba(251,191,36,0.34)" }}
         >
           <p className="flex items-start gap-2 text-xs font-black leading-snug text-amber-200">
             <span className="shrink-0" aria-hidden="true">
@@ -112,7 +109,7 @@ export const TimesSorteados = ({
         <div className="space-y-2.5">
           {sorteio.times.map((time, indice) => {
             const acento = acentoDe(indice);
-            const largura = Math.max(6, Math.min(100, (time.mediaEstrelas / escala) * 100));
+            const largura = Math.max(6, Math.min(100, (time.mediaNotas / escala) * 100));
             const posicoes = Object.entries(time.posicoes).filter(
               ([, quantidade]) => quantidade > 0,
             );
@@ -142,8 +139,9 @@ export const TimesSorteados = ({
                       color: acento.cor,
                       border: `1px solid ${acento.brilho}`,
                     }}
+                    title="Média das notas do time (0 a 10)"
                   >
-                    {time.jogadores.length > 0 ? `${time.mediaEstrelas.toFixed(1)} ★` : "—"}
+                    {time.jogadores.length > 0 ? formatarNota(time.mediaNotas) : "—"}
                   </span>
                 </header>
 
@@ -249,14 +247,15 @@ export const TimesSorteados = ({
 
         <footer className="mt-3 text-[10px] leading-relaxed text-slate-400">
           <p>
-            Média de estrelas por time ao lado do nome. Prioridade: total de estrelas equilibrado →
-            posições distribuídas → menos repetição de duplas.
+            O número ao lado do time é a média das notas (0 a 10). Prioridade: total de notas
+            equilibrado → posições distribuídas → menos repetição de duplas. Notas individuais não
+            são divulgadas.
           </p>
           <p className="mt-0.5">
             <strong style={{ color: "#fbbf24" }}>M</strong> mensalista ·{" "}
             <strong style={{ color: "#38bdf8" }}>P</strong> premium ·{" "}
             <strong style={{ color: "#94a3b8" }}>C</strong> comum · média geral{" "}
-            {sorteio.mediaGeral.toFixed(1)} ★
+            {formatarNota(sorteio.mediaGeral)}
           </p>
         </footer>
       </div>

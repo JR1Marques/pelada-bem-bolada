@@ -250,15 +250,12 @@ function Previa({ texto }: { texto: string }) {
           initial={{ opacity: 0, y: 10, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ type: "spring", damping: 26, stiffness: 300 }}
-          className="relative max-w-[94%] rounded-xl rounded-tr-sm px-2.5 py-2 shadow-lg"
+          className="relative max-w-[94%] rounded-xl rounded-tr-sm px-2.5 py-2"
           style={{ background: "#005c4b", boxShadow: "0 1px 2px rgba(0,0,0,0.35)" }}
         >
           <span
             className="absolute -right-1.5 top-0 h-3 w-3"
-            style={{
-              background: "#005c4b",
-              clipPath: "polygon(0 0, 100% 0, 0 100%)",
-            }}
+            style={{ background: "#005c4b", clipPath: "polygon(0 0, 100% 0, 0 100%)" }}
           />
           <div className="whitespace-pre-wrap break-words text-[13px] leading-[1.45] text-[#e9edef]">
             {linhas.map((linha) => (
@@ -321,7 +318,6 @@ function Cartao({
   aoSelecionar: () => void;
 }) {
   const estilo = ESTILOS[item.estado];
-  const partida = new Date(item.pelada.data_hora);
   const quando =
     item.estado === "agendado"
       ? `abre em ${tempoRelativo(item.abre - agora)}`
@@ -370,7 +366,7 @@ function Cartao({
             {item.pelada.titulo}
           </p>
           <p className="truncate text-[10px] text-slate-500">
-            {partida.toLocaleString("pt-BR", {
+            {new Date(item.pelada.data_hora).toLocaleString("pt-BR", {
               weekday: "short",
               day: "2-digit",
               month: "2-digit",
@@ -478,7 +474,6 @@ export const AvisosTab = ({ ativo }: AvisosTabProps) => {
   }, [live, item]);
 
   const prontos = live.contagem.disponivel;
-  const caracteres = mensagem.length;
 
   return (
     <section className="relative">
@@ -525,7 +520,7 @@ export const AvisosTab = ({ ativo }: AvisosTabProps) => {
                 Central de avisos
               </h2>
               <p className="text-[11px] text-slate-400">
-                copie e cole no grupo da pelada · {caracteres} caracteres na mensagem
+                copie e cole no grupo da pelada · {mensagem.length} caracteres na mensagem
               </p>
             </div>
             <span
@@ -538,7 +533,7 @@ export const AvisosTab = ({ ativo }: AvisosTabProps) => {
             >
               {prontos} pronto{prontos === 1 ? "" : "s"}
             </span>
-            <span className="flex items-center gap-1.5 rounded-lg bg-white/5 px-2 py-1 text-[10px] font-semibold text-slate-300">
+            <span className="flex items-center gap-1 rounded-lg bg-white/5 px-2 py-1 text-[10px] font-semibold text-slate-300">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${live.tempoReal ? "animate-pulse bg-emerald-400" : "bg-amber-400"}`}
               />
@@ -914,13 +909,13 @@ export const AvisosTab = ({ ativo }: AvisosTabProps) => {
                   />
                   <Interruptor
                     rotulo="Fila de espera"
-                    detalhe="nomes de quem está esperando"
+                    detalhe="nomes de quem aguarda vaga"
                     ativo={live.config.espera}
                     aoTrocar={(valor) => live.ajustar("espera", valor)}
                   />
                   <Interruptor
                     rotulo="Média dos times"
-                    detalhe="estrelas por time, nunca por jogador"
+                    detalhe="nota média por time (0–10), nunca por jogador"
                     ativo={live.config.estrelas}
                     aoTrocar={(valor) => live.ajustar("estrelas", valor)}
                   />
